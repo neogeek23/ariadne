@@ -30,11 +30,11 @@ class KeycloakOIDC:
     def verify(self, token: str) -> dict[str, Any]:
         if not token:
             raise ValueError("missing token")
-        jwks = self._get_jwks()
         header = jwt.get_unverified_header(token)
         kid = header.get("kid")
         if not isinstance(kid, str):
             raise ValueError("token missing kid")
+        jwks = self._get_jwks()
         key = None
         for candidate in jwks.get("keys", []) if isinstance(jwks, dict) else []:
             if isinstance(candidate, dict) and candidate.get("kid") == kid:

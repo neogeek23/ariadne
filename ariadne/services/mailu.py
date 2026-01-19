@@ -61,3 +61,6 @@ class MailuService:
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
         return f"{username}@{settings.mailu_domain}"
+
+
+mailu = MailuService()
