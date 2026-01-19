@@ -44,6 +44,13 @@ spec:
           mountPath: /root/.docker
         - name: harbor-config
           mountPath: /docker-config
+    - name: tester
+      image: python:3.12-slim
+      command: ["cat"]
+      tty: true
+      volumeMounts:
+        - name: workspace-volume
+          mountPath: /home/jenkins/agent
   volumes:
     - name: workspace-volume
       emptyDir: {}
@@ -76,6 +83,18 @@ spec:
     stage('Checkout') {
       steps {
         checkout scm
+      }
+    }
+
+    stage('Unit tests') {
+      steps {
+        container('tester') {
+          sh '''
+            set -euo pipefail
+            python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
+            pytest -q
+          '''
+        }
       }
     }
 
