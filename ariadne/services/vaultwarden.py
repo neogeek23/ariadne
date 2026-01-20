@@ -20,7 +20,7 @@ class VaultwardenInvite:
 class VaultwardenService:
     def __init__(self) -> None:
         self._admin_lock = threading.Lock()
-        self._admin_session: httpx.Client | None = None
+        self._admin_client: httpx.Client | None = None
         self._admin_session_expires_at: float = 0.0
         self._admin_session_base_url: str = ""
         self._rate_limited_until: float = 0.0
@@ -84,15 +84,15 @@ class VaultwardenService:
         with self._admin_lock:
             if self._rate_limited_until and now < self._rate_limited_until:
                 raise RuntimeError("vaultwarden rate limited")
-            if self._admin_session and now < self._admin_session_expires_at and self._admin_session_base_url == base_url:
-                return self._admin_session
+            if self._admin_client and now < self._admin_session_expires_at and self._admin_session_base_url == base_url:
+                return self._admin_client
 
-            if self._admin_session:
+            if self._admin_client:
                 try:
-                    self._admin_session.close()
+                    self._admin_client.close()
                 except Exception:
                     pass
-                self._admin_session = None
+                self._admin_client = None
 
             token = get_secret_value(
                 settings.vaultwarden_namespace,
@@ -112,7 +112,7 @@ class VaultwardenService:
                 raise RuntimeError("vaultwarden rate limited")
             resp.raise_for_status()
 
-            self._admin_session = client
+            self._admin_client = client
             self._admin_session_base_url = base_url
             self._admin_session_expires_at = now + float(settings.vaultwarden_admin_session_ttl_sec)
             return client

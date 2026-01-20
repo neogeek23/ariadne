@@ -8,6 +8,7 @@ from ariadne.services.firefly import FireflyService
 from ariadne.services.mailu import MailuService
 from ariadne.services.nextcloud import NextcloudService
 from ariadne.services.wger import WgerService
+from ariadne.services.vaultwarden import VaultwardenService
 
 
 class DummySpawner:
@@ -41,6 +42,27 @@ class DummyClient:
         self.url = url
         self.payload = json
         return types.SimpleNamespace(status_code=self.status_code)
+
+
+class DummyResponse:
+    def __init__(self, status_code=200, text=""):
+        self.status_code = status_code
+        self.text = text
+
+    def raise_for_status(self):
+        return None
+
+
+class DummyVaultwardenClient:
+    def __init__(self):
+        self.calls = []
+
+    def post(self, path, json=None, data=None):
+        self.calls.append((path, json, data))
+        return DummyResponse(200, "")
+
+    def close(self):
+        return None
 
 
 def test_nextcloud_sync_mail_builds_env(monkeypatch) -> None:
@@ -128,6 +150,35 @@ def test_mailu_sync_includes_force(monkeypatch) -> None:
     assert client.url == "http://mailu"
     assert client.payload["wait"] is True
     assert client.payload["force"] is True
+
+
+def test_vaultwarden_invite_uses_admin_session(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        vaultwarden_namespace="vaultwarden",
+        vaultwarden_admin_secret_name="vaultwarden-admin",
+        vaultwarden_admin_secret_key="ADMIN_TOKEN",
+        vaultwarden_admin_rate_limit_backoff_sec=600,
+        vaultwarden_admin_session_ttl_sec=900,
+        vaultwarden_service_host="vaultwarden-service.vaultwarden.svc.cluster.local",
+        vaultwarden_pod_label="app=vaultwarden",
+        vaultwarden_pod_port=80,
+    )
+    client = DummyVaultwardenClient()
+
+    monkeypatch.setattr("ariadne.services.vaultwarden.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.vaultwarden.get_secret_value", lambda *args, **kwargs: "token")
+    monkeypatch.setattr("ariadne.services.vaultwarden.httpx.Client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(
+        "ariadne.services.vaultwarden.VaultwardenService._find_pod_ip",
+        staticmethod(lambda *args, **kwargs: "127.0.0.1"),
+    )
+
+    svc = VaultwardenService()
+    result = svc.invite_user("alice@bstein.dev")
+
+    assert result.ok is True
+    assert any(call[0] == "/admin" for call in client.calls)
+    assert any(call[0] == "/admin/invite" for call in client.calls)
 
 
 def test_nextcloud_missing_config(monkeypatch) -> None:
