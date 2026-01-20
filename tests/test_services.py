@@ -5,6 +5,7 @@ import types
 import pytest
 
 from ariadne.services.firefly import FireflyService
+from ariadne.services.mailu import MailuService
 from ariadne.services.nextcloud import NextcloudService
 from ariadne.services.wger import WgerService
 
@@ -22,6 +23,24 @@ class DummySpawner:
     def trigger(self, label_suffix, env_overrides, job_ttl_seconds=None):
         self.calls.append((label_suffix, env_overrides, job_ttl_seconds))
         return {"job": "test", "status": "queued"}
+
+
+class DummyClient:
+    def __init__(self):
+        self.url = ""
+        self.payload = None
+        self.status_code = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def post(self, url, json=None):
+        self.url = url
+        self.payload = json
+        return types.SimpleNamespace(status_code=self.status_code)
 
 
 def test_nextcloud_sync_mail_builds_env(monkeypatch) -> None:
@@ -86,6 +105,29 @@ def test_firefly_sync_user_env(monkeypatch) -> None:
     assert label == "alice"
     env_map = {item["name"]: item["value"] for item in env}
     assert env_map["FIREFLY_USER_EMAIL"] == "alice@bstein.dev"
+
+
+def test_mailu_sync_includes_force(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        mailu_sync_url="http://mailu",
+        mailu_sync_wait_timeout_sec=10.0,
+        mailu_db_host="localhost",
+        mailu_db_port=5432,
+        mailu_db_name="mailu",
+        mailu_db_user="mailu",
+        mailu_db_password="secret",
+    )
+    client = DummyClient()
+
+    monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.mailu.httpx.Client", lambda *args, **kwargs: client)
+
+    svc = MailuService()
+    svc.sync("provision", force=True)
+
+    assert client.url == "http://mailu"
+    assert client.payload["wait"] is True
+    assert client.payload["force"] is True
 
 
 def test_nextcloud_missing_config(monkeypatch) -> None:

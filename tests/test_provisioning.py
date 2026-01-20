@@ -107,7 +107,7 @@ def test_provisioning_filters_flag_groups(monkeypatch) -> None:
 
     admin = DummyAdmin()
     monkeypatch.setattr(prov, "keycloak_admin", admin)
-    monkeypatch.setattr(prov.mailu, "sync", lambda reason: None)
+    monkeypatch.setattr(prov.mailu, "sync", lambda reason, force=False: None)
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.nextcloud, "sync_mail", lambda username, wait=True: {"status": "ok"})
     monkeypatch.setattr(prov.wger, "sync_user", lambda username, email, password, wait=True: {"status": "ok"})

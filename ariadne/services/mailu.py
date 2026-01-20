@@ -39,13 +39,13 @@ class MailuService:
             time.sleep(2)
         return False
 
-    def sync(self, reason: str) -> None:
+    def sync(self, reason: str, force: bool = False) -> None:
         if not settings.mailu_sync_url:
             return
         with httpx.Client(timeout=settings.mailu_sync_wait_timeout_sec) as client:
             resp = client.post(
                 settings.mailu_sync_url,
-                json={"ts": int(time.time()), "wait": True, "reason": reason},
+                json={"ts": int(time.time()), "wait": True, "reason": reason, "force": force},
             )
             if resp.status_code != 200:
                 raise RuntimeError(f"mailu sync failed status={resp.status_code}")

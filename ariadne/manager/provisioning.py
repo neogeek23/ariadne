@@ -313,7 +313,7 @@ class ProvisioningManager:
                         self._upsert_task(conn, request_code, "mailu_sync", "ok", detail)
                         self._record_task(request_code, "mailu_sync", "ok", detail, start)
                     else:
-                        mailu.sync(reason="ariadne_access_approve")
+                        mailu.sync(reason="ariadne_access_approve", force=True)
                         self._upsert_task(conn, request_code, "mailu_sync", "ok", None)
                         self._record_task(request_code, "mailu_sync", "ok", None, start)
                 except Exception as exc:
@@ -401,7 +401,12 @@ class ProvisioningManager:
                 start = datetime.now(timezone.utc)
                 try:
                     if not mailu.wait_for_mailbox(mailu_email, settings.mailu_mailbox_wait_timeout_sec):
-                        raise RuntimeError("mailbox not ready")
+                        try:
+                            mailu.sync(reason="ariadne_vaultwarden_retry", force=True)
+                        except Exception:
+                            pass
+                        if not mailu.wait_for_mailbox(mailu_email, settings.mailu_mailbox_wait_timeout_sec):
+                            raise RuntimeError("mailbox not ready")
 
                     result = vaultwarden.invite_user(mailu_email)
                     if result.ok:
