@@ -4,9 +4,11 @@ import types
 
 import pytest
 
+from ariadne.services.comms import CommsService
 from ariadne.services.firefly import FireflyService
 from ariadne.services.mailu import MailuService
 from ariadne.services.nextcloud import NextcloudService
+from ariadne.services.vault import VaultService
 from ariadne.services.wger import WgerService
 from ariadne.services.vaultwarden import VaultwardenService
 
@@ -127,6 +129,48 @@ def test_firefly_sync_user_env(monkeypatch) -> None:
     assert label == "alice"
     env_map = {item["name"]: item["value"] for item in env}
     assert env_map["FIREFLY_USER_EMAIL"] == "alice@bstein.dev"
+
+
+def test_vault_sync_jobs(monkeypatch) -> None:
+    dummy = types.SimpleNamespace(
+        vault_namespace="vault",
+        vault_k8s_auth_cronjob="vault-k8s-auth-config",
+        vault_oidc_cronjob="vault-oidc-config",
+        vault_job_wait_timeout_sec=120.0,
+    )
+    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
+    monkeypatch.setattr("ariadne.services.vault.JobSpawner", lambda ns, cj: DummySpawner(ns, cj))
+
+    svc = VaultService()
+    result = svc.sync_k8s_auth(wait=True)
+
+    assert result["status"] == "ok"
+    spawner = svc._k8s_auth_spawner
+    label, _, timeout, _ = spawner.calls[0]
+    assert label == "k8s-auth"
+    assert timeout == 120.0
+
+
+def test_comms_jobs(monkeypatch) -> None:
+    dummy = types.SimpleNamespace(
+        comms_namespace="comms",
+        comms_guest_name_cronjob="guest-name-randomizer",
+        comms_pin_invite_cronjob="pin-othrys-invite",
+        comms_reset_room_cronjob="othrys-room-reset",
+        comms_seed_room_cronjob="seed-othrys-room",
+        comms_job_wait_timeout_sec=60.0,
+    )
+    monkeypatch.setattr("ariadne.services.comms.settings", dummy)
+    monkeypatch.setattr("ariadne.services.comms.JobSpawner", lambda ns, cj: DummySpawner(ns, cj))
+
+    svc = CommsService()
+    result = svc.run_guest_name_randomizer(wait=True)
+
+    assert result["status"] == "ok"
+    spawner = svc._guest_name_spawner
+    label, _, timeout, _ = spawner.calls[0]
+    assert label == "guest-name"
+    assert timeout == 60.0
 
 
 def test_mailu_sync_includes_force(monkeypatch) -> None:

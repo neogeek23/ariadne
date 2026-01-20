@@ -5,12 +5,14 @@ import time
 from typing import Any
 
 from .client import get_json, post_json
+from ..utils.logging import get_logger
 
 
 class JobSpawner:
     def __init__(self, namespace: str, cronjob_name: str) -> None:
         self._namespace = namespace
         self._cronjob_name = cronjob_name
+        self._logger = get_logger(__name__)
 
     @staticmethod
     def _safe_name_fragment(value: str, max_len: int = 24) -> str:
@@ -85,6 +87,15 @@ class JobSpawner:
         )
         if not isinstance(job_name, str) or not job_name:
             raise RuntimeError("job name missing")
+        self._logger.info(
+            "job triggered",
+            extra={
+                "event": "job_trigger",
+                "namespace": self._namespace,
+                "cronjob": self._cronjob_name,
+                "job": job_name,
+            },
+        )
         return {"job": job_name, "status": "queued"}
 
     def wait_for_completion(self, job_name: str, timeout_sec: float) -> dict[str, Any]:
@@ -105,6 +116,15 @@ class JobSpawner:
                 if cond.get("type") == "Failed" and cond.get("status") == "True":
                     return {"job": job_name, "status": "error"}
             time.sleep(2)
+        self._logger.info(
+            "job wait timeout",
+            extra={
+                "event": "job_timeout",
+                "namespace": self._namespace,
+                "cronjob": self._cronjob_name,
+                "job": job_name,
+            },
+        )
         return {"job": job_name, "status": "running"}
 
     def trigger_and_wait(

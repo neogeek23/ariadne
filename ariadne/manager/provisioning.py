@@ -19,6 +19,7 @@ from ..services.vaultwarden import vaultwarden
 from ..services.wger import wger
 from ..settings import settings
 from ..utils.errors import safe_error_detail
+from ..utils.logging import get_logger
 from ..utils.passwords import random_password
 
 
@@ -29,6 +30,8 @@ WGER_PASSWORD_ATTR = "wger_password"
 WGER_PASSWORD_UPDATED_ATTR = "wger_password_updated_at"
 FIREFLY_PASSWORD_ATTR = "firefly_password"
 FIREFLY_PASSWORD_UPDATED_ATTR = "firefly_password_updated_at"
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -108,6 +111,10 @@ class ProvisioningManager:
             return ProvisionOutcome(ok=False, status="accounts_building")
 
         required_tasks = list(REQUIRED_TASKS)
+        logger.info(
+            "provisioning started",
+            extra={"event": "provision_start", "request_code": request_code},
+        )
 
         with self._db.connection() as conn:
             lock_id = _advisory_lock_id(request_code)
@@ -329,6 +336,10 @@ class ProvisioningManager:
                     self._record_task(request_code, "mailu_sync", "error", detail, start)
 
                 if not mailbox_ready:
+                    logger.info(
+                        "mailbox not ready after sync",
+                        extra={"event": "mailu_mailbox_wait", "request_code": request_code, "status": "retry"},
+                    )
                     return ProvisionOutcome(ok=False, status="accounts_building")
 
                 # Task: trigger Nextcloud mail sync
@@ -449,8 +460,21 @@ class ProvisioningManager:
                         (request_code,),
                     )
                     self._send_welcome_email(request_code, username, contact_email)
+                    logger.info(
+                        "provisioning complete",
+                        extra={
+                            "event": "provision_complete",
+                            "request_code": request_code,
+                            "username": username,
+                            "status": "awaiting_onboarding",
+                        },
+                    )
                     return ProvisionOutcome(ok=True, status="awaiting_onboarding")
 
+                logger.info(
+                    "provisioning pending",
+                    extra={"event": "provision_pending", "request_code": request_code, "status": "accounts_building"},
+                )
                 return ProvisionOutcome(ok=False, status="accounts_building")
             finally:
                 conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
@@ -503,6 +527,17 @@ class ProvisioningManager:
         finished = datetime.now(timezone.utc)
         duration_sec = (finished - started).total_seconds()
         record_task_run(task, status, duration_sec)
+        logger.info(
+            "task run",
+            extra={
+                "event": "task_run",
+                "request_code": request_code,
+                "task": task,
+                "status": status,
+                "duration_sec": round(duration_sec, 3),
+                "detail": detail or "",
+            },
+        )
         try:
             self._storage.record_task_run(
                 request_code,

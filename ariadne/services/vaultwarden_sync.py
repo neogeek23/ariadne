@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from ..settings import settings
+from ..utils.logging import get_logger
 from .keycloak_admin import keycloak_admin
 from .mailu import mailu
 from .vaultwarden import vaultwarden
@@ -14,6 +15,8 @@ from .vaultwarden import vaultwarden
 VAULTWARDEN_EMAIL_ATTR = "vaultwarden_email"
 VAULTWARDEN_STATUS_ATTR = "vaultwarden_status"
 VAULTWARDEN_SYNCED_AT_ATTR = "vaultwarden_synced_at"
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -102,7 +105,12 @@ def run_vaultwarden_sync() -> VaultwardenSyncSummary:
     consecutive_failures = 0
 
     if not keycloak_admin.ready():
-        return VaultwardenSyncSummary(0, 0, 0, 1, detail="keycloak admin not configured")
+        summary = VaultwardenSyncSummary(0, 0, 0, 1, detail="keycloak admin not configured")
+        logger.info(
+            "vaultwarden sync skipped",
+            extra={"event": "vaultwarden_sync", "status": "error", "detail": summary.detail},
+        )
+        return summary
 
     users = keycloak_admin.iter_users(page_size=200, brief=False)
     for user in users:
@@ -194,4 +202,16 @@ def run_vaultwarden_sync() -> VaultwardenSyncSummary:
             if consecutive_failures >= settings.vaultwarden_failure_bailout:
                 break
 
-    return VaultwardenSyncSummary(processed, created, skipped, failures)
+    summary = VaultwardenSyncSummary(processed, created, skipped, failures)
+    logger.info(
+        "vaultwarden sync finished",
+        extra={
+            "event": "vaultwarden_sync",
+            "status": "ok" if failures == 0 else "error",
+            "processed": processed,
+            "created_or_present": created,
+            "skipped": skipped,
+            "failures": failures,
+        },
+    )
+    return summary

@@ -36,6 +36,7 @@ class Settings:
     bind_port: int
     portal_database_url: str
     portal_public_base_url: str
+    log_level: str
 
     keycloak_url: str
     keycloak_realm: str
@@ -78,6 +79,18 @@ class Settings:
     firefly_user_sync_cronjob: str
     firefly_user_sync_wait_timeout_sec: float
 
+    vault_namespace: str
+    vault_k8s_auth_cronjob: str
+    vault_oidc_cronjob: str
+    vault_job_wait_timeout_sec: float
+
+    comms_namespace: str
+    comms_guest_name_cronjob: str
+    comms_pin_invite_cronjob: str
+    comms_reset_room_cronjob: str
+    comms_seed_room_cronjob: str
+    comms_job_wait_timeout_sec: float
+
     vaultwarden_namespace: str
     vaultwarden_pod_label: str
     vaultwarden_pod_port: int
@@ -108,6 +121,12 @@ class Settings:
     nextcloud_sync_cron: str
     vaultwarden_sync_cron: str
     wger_admin_cron: str
+    vault_k8s_auth_cron: str
+    vault_oidc_cron: str
+    comms_guest_name_cron: str
+    comms_pin_invite_cron: str
+    comms_reset_room_cron: str
+    comms_seed_room_cron: str
 
     metrics_path: str
 
@@ -135,6 +154,7 @@ class Settings:
             bind_port=_env_int("ARIADNE_BIND_PORT", 8080),
             portal_database_url=_env("PORTAL_DATABASE_URL", ""),
             portal_public_base_url=_env("PORTAL_PUBLIC_BASE_URL", "https://bstein.dev").rstrip("/"),
+            log_level=_env("ARIADNE_LOG_LEVEL", "INFO"),
             keycloak_url=keycloak_url,
             keycloak_realm=keycloak_realm,
             keycloak_client_id=keycloak_client_id,
@@ -172,6 +192,16 @@ class Settings:
             firefly_namespace=_env("FIREFLY_NAMESPACE", "finance"),
             firefly_user_sync_cronjob=_env("FIREFLY_USER_SYNC_CRONJOB", "firefly-user-sync"),
             firefly_user_sync_wait_timeout_sec=_env_float("FIREFLY_USER_SYNC_WAIT_TIMEOUT_SEC", 90.0),
+            vault_namespace=_env("VAULT_NAMESPACE", "vault"),
+            vault_k8s_auth_cronjob=_env("VAULT_K8S_AUTH_CRONJOB", "vault-k8s-auth-config"),
+            vault_oidc_cronjob=_env("VAULT_OIDC_CRONJOB", "vault-oidc-config"),
+            vault_job_wait_timeout_sec=_env_float("VAULT_JOB_WAIT_TIMEOUT_SEC", 120.0),
+            comms_namespace=_env("COMMS_NAMESPACE", "comms"),
+            comms_guest_name_cronjob=_env("COMMS_GUEST_NAME_CRONJOB", "guest-name-randomizer"),
+            comms_pin_invite_cronjob=_env("COMMS_PIN_INVITE_CRONJOB", "pin-othrys-invite"),
+            comms_reset_room_cronjob=_env("COMMS_RESET_ROOM_CRONJOB", "othrys-room-reset"),
+            comms_seed_room_cronjob=_env("COMMS_SEED_ROOM_CRONJOB", "seed-othrys-room"),
+            comms_job_wait_timeout_sec=_env_float("COMMS_JOB_WAIT_TIMEOUT_SEC", 60.0),
             vaultwarden_namespace=_env("VAULTWARDEN_NAMESPACE", "vaultwarden"),
             vaultwarden_pod_label=_env("VAULTWARDEN_POD_LABEL", "app=vaultwarden"),
             vaultwarden_pod_port=_env_int("VAULTWARDEN_POD_PORT", 80),
@@ -202,6 +232,12 @@ class Settings:
             nextcloud_sync_cron=_env("ARIADNE_SCHEDULE_NEXTCLOUD_SYNC", "0 5 * * *"),
             vaultwarden_sync_cron=_env("ARIADNE_SCHEDULE_VAULTWARDEN_SYNC", "*/15 * * * *"),
             wger_admin_cron=_env("ARIADNE_SCHEDULE_WGER_ADMIN", "15 3 * * *"),
+            vault_k8s_auth_cron=_env("ARIADNE_SCHEDULE_VAULT_K8S_AUTH", "*/15 * * * *"),
+            vault_oidc_cron=_env("ARIADNE_SCHEDULE_VAULT_OIDC", "*/15 * * * *"),
+            comms_guest_name_cron=_env("ARIADNE_SCHEDULE_COMMS_GUEST_NAME", "*/1 * * * *"),
+            comms_pin_invite_cron=_env("ARIADNE_SCHEDULE_COMMS_PIN_INVITE", "*/30 * * * *"),
+            comms_reset_room_cron=_env("ARIADNE_SCHEDULE_COMMS_RESET_ROOM", "0 0 1 1 *"),
+            comms_seed_room_cron=_env("ARIADNE_SCHEDULE_COMMS_SEED_ROOM", "*/10 * * * *"),
             metrics_path=_env("METRICS_PATH", "/metrics"),
         )
 

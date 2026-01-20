@@ -10,6 +10,7 @@ from croniter import croniter
 
 from ..db.storage import Storage
 from ..metrics.metrics import record_schedule_state, record_task_run
+from ..utils.logging import get_logger
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class CronScheduler:
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._logger = get_logger(__name__)
 
     def add_task(self, name: str, cron_expr: str, runner: Callable[[], None]) -> None:
         task = CronTask(name=name, cron_expr=cron_expr, runner=runner)
@@ -84,6 +86,10 @@ class CronScheduler:
         started = datetime.now(timezone.utc)
         status = "ok"
         detail = None
+        self._logger.info(
+            "schedule task started",
+            extra={"event": "schedule_start", "task": task.name},
+        )
         try:
             task.runner()
         except Exception as exc:
@@ -92,6 +98,16 @@ class CronScheduler:
         finished = datetime.now(timezone.utc)
         duration_sec = (finished - started).total_seconds()
         record_task_run(task.name, status, duration_sec)
+        self._logger.info(
+            "schedule task finished",
+            extra={
+                "event": "schedule_finish",
+                "task": task.name,
+                "status": status,
+                "duration_sec": round(duration_sec, 3),
+                "detail": detail or "",
+            },
+        )
         record_schedule_state(
             task.name,
             started.timestamp(),
