@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
+import json
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 from croniter import croniter
 
 from ..db.storage import Storage
 from ..metrics.metrics import record_schedule_state, record_task_run
-from ..utils.logging import get_logger
+from ..utils.logging import get_logger, task_context
 
 
 @dataclass(frozen=True)
@@ -86,17 +87,22 @@ class CronScheduler:
         started = datetime.now(timezone.utc)
         status = "ok"
         detail = None
+        result_detail = ""
+        result_payload: Any | None = None
         self._logger.info(
             "schedule task started",
             extra={"event": "schedule_start", "task": task.name},
         )
         try:
-            task.runner()
+            with task_context(task.name):
+                result = task.runner()
+                result_detail, result_payload = self._format_result(result)
         except Exception as exc:
             status = "error"
             detail = str(exc).strip() or "task failed"
         finished = datetime.now(timezone.utc)
         duration_sec = (finished - started).total_seconds()
+        detail_value = detail or result_detail or ""
         record_task_run(task.name, status, duration_sec)
         self._logger.info(
             "schedule task finished",
@@ -105,13 +111,32 @@ class CronScheduler:
                 "task": task.name,
                 "status": status,
                 "duration_sec": round(duration_sec, 3),
-                "detail": detail or "",
+                "detail": detail_value,
+                "result": result_payload if result_payload is not None else "",
             },
         )
+        try:
+            event_detail: dict[str, Any] = {
+                "task": task.name,
+                "status": status,
+                "duration_sec": round(duration_sec, 3),
+                "detail": detail_value,
+                "next_run_at": (
+                    self._next_run.get(task.name).isoformat() if self._next_run.get(task.name) else ""
+                ),
+            }
+            if result_payload not in (None, ""):
+                event_detail["result"] = result_payload
+            self._storage.record_event(
+                "schedule_task",
+                event_detail,
+            )
+        except Exception:
+            pass
         record_schedule_state(
             task.name,
             started.timestamp(),
-            started.timestamp() if status == "ok" else None,
+            finished.timestamp() if status == "ok" else None,
             self._next_run.get(task.name).timestamp() if self._next_run.get(task.name) else None,
             status == "ok",
         )
@@ -120,7 +145,7 @@ class CronScheduler:
                 None,
                 task.name,
                 status,
-                detail,
+                detail_value or None,
                 started,
                 finished,
                 int(duration_sec * 1000),
@@ -139,3 +164,13 @@ class CronScheduler:
             pass
         with self._lock:
             self._running.discard(task.name)
+
+    @staticmethod
+    def _format_result(result: Any) -> tuple[str, Any | None]:
+        if result is None:
+            return "", None
+        if is_dataclass(result):
+            result = asdict(result)
+        if isinstance(result, dict):
+            return json.dumps(result, ensure_ascii=True), result
+        return str(result), result

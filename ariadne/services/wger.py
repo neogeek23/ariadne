@@ -3,13 +3,22 @@ from __future__ import annotations
 from typing import Any
 
 from ..k8s.jobs import JobSpawner
+from ..k8s.manifests import load_cronjob_manifest
 from ..settings import settings
 
 
 class WgerService:
     def __init__(self) -> None:
-        self._user_spawner = JobSpawner(settings.wger_namespace, settings.wger_user_sync_cronjob)
-        self._admin_spawner = JobSpawner(settings.wger_namespace, settings.wger_admin_cronjob)
+        self._user_spawner = JobSpawner(
+            settings.wger_namespace,
+            settings.wger_user_sync_cronjob,
+            load_cronjob_manifest("health/wger-user-sync-cronjob.yaml"),
+        )
+        self._admin_spawner = JobSpawner(
+            settings.wger_namespace,
+            settings.wger_admin_cronjob,
+            load_cronjob_manifest("health/wger-admin-ensure-cronjob.yaml"),
+        )
 
     def sync_user(self, username: str, email: str, password: str, wait: bool = True) -> dict[str, Any]:
         username = (username or "").strip()

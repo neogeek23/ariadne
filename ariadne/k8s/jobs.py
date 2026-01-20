@@ -9,9 +9,10 @@ from ..utils.logging import get_logger
 
 
 class JobSpawner:
-    def __init__(self, namespace: str, cronjob_name: str) -> None:
+    def __init__(self, namespace: str, cronjob_name: str, manifest: dict[str, Any] | None = None) -> None:
         self._namespace = namespace
         self._cronjob_name = cronjob_name
+        self._manifest = manifest
         self._logger = get_logger(__name__)
 
     @staticmethod
@@ -77,7 +78,9 @@ class JobSpawner:
         env_overrides: list[dict[str, str]] | None = None,
         job_ttl_seconds: int | None = None,
     ) -> dict[str, Any]:
-        cronjob = get_json(f"/apis/batch/v1/namespaces/{self._namespace}/cronjobs/{self._cronjob_name}")
+        cronjob = self._manifest or get_json(
+            f"/apis/batch/v1/namespaces/{self._namespace}/cronjobs/{self._cronjob_name}"
+        )
         job_payload = self._job_from_cronjob(cronjob, label_suffix, env_overrides, job_ttl_seconds)
         created = post_json(f"/apis/batch/v1/namespaces/{self._namespace}/jobs", job_payload)
         job_name = (
@@ -104,16 +107,56 @@ class JobSpawner:
             job = get_json(f"/apis/batch/v1/namespaces/{self._namespace}/jobs/{job_name}")
             status = job.get("status") if isinstance(job.get("status"), dict) else {}
             if int(status.get("succeeded") or 0) > 0:
+                self._logger.info(
+                    "job completed",
+                    extra={
+                        "event": "job_complete",
+                        "namespace": self._namespace,
+                        "cronjob": self._cronjob_name,
+                        "job": job_name,
+                        "status": "ok",
+                    },
+                )
                 return {"job": job_name, "status": "ok"}
             if int(status.get("failed") or 0) > 0:
+                self._logger.info(
+                    "job completed",
+                    extra={
+                        "event": "job_complete",
+                        "namespace": self._namespace,
+                        "cronjob": self._cronjob_name,
+                        "job": job_name,
+                        "status": "error",
+                    },
+                )
                 return {"job": job_name, "status": "error"}
             conditions = status.get("conditions") if isinstance(status.get("conditions"), list) else []
             for cond in conditions:
                 if not isinstance(cond, dict):
                     continue
                 if cond.get("type") == "Complete" and cond.get("status") == "True":
+                    self._logger.info(
+                        "job completed",
+                        extra={
+                            "event": "job_complete",
+                            "namespace": self._namespace,
+                            "cronjob": self._cronjob_name,
+                            "job": job_name,
+                            "status": "ok",
+                        },
+                    )
                     return {"job": job_name, "status": "ok"}
                 if cond.get("type") == "Failed" and cond.get("status") == "True":
+                    self._logger.info(
+                        "job completed",
+                        extra={
+                            "event": "job_complete",
+                            "namespace": self._namespace,
+                            "cronjob": self._cronjob_name,
+                            "job": job_name,
+                            "status": "error",
+                        },
+                    )
                     return {"job": job_name, "status": "error"}
             time.sleep(2)
         self._logger.info(

@@ -6,3 +6,4 @@ psycopg[binary]==3.2.6
 psycopg-pool==3.2.6
 croniter==2.0.7
 prometheus-client==0.21.1
+PyYAML==6.0.2

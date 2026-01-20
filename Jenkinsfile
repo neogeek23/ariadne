@@ -72,6 +72,12 @@ spec:
     IMAGE = "${REGISTRY}/ariadne"
     VERSION_TAG = 'dev'
     SEMVER = 'dev'
+    COVERAGE_MIN = '99'
+    COVERAGE_JSON = 'build/coverage.json'
+    JUNIT_XML = 'build/junit.xml'
+    METRICS_PREFIX = 'ariadne_ci'
+    VM_IMPORT_URL = 'http://victoria-metrics-single-server.monitoring.svc.cluster.local:8428/api/v1/import/prometheus'
+    REPO_NAME = 'ariadne'
   }
   options {
     disableConcurrentBuilds()
@@ -92,7 +98,24 @@ spec:
           sh '''
             set -euo pipefail
             python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
-            pytest -q
+            mkdir -p build
+            python -m slipcover \
+              --json \
+              --out "${COVERAGE_JSON}" \
+              --source ariadne \
+              --fail-under "${COVERAGE_MIN}" \
+              -m pytest -q --junitxml "${JUNIT_XML}"
+          '''
+        }
+      }
+    }
+
+    stage('Publish test metrics') {
+      steps {
+        container('tester') {
+          sh '''
+            set -euo pipefail
+            python scripts/publish_test_metrics.py
           '''
         }
       }
@@ -122,7 +145,7 @@ spec:
               else
                 SEMVER="0.1.0-${BUILD_NUMBER}"
               fi
-              if ! echo "$SEMVER" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)?$'; then
+              if ! echo "$SEMVER" | grep -Eq '^v?[0-9]+[.][0-9]+[.][0-9]+([-.][0-9A-Za-z]+)?$'; then
                 SEMVER="0.1.0-${BUILD_NUMBER}"
               fi
               echo "SEMVER=${SEMVER}" > build.env

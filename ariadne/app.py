@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import threading
 from typing import Any
 
@@ -12,10 +13,12 @@ from .auth.keycloak import AuthContext, authenticator
 from .db.database import Database
 from .db.storage import Storage
 from .manager.provisioning import ProvisioningManager
+from .metrics.metrics import record_task_run
 from .scheduler.cron import CronScheduler
 from .services.comms import comms
 from .services.firefly import firefly
 from .services.keycloak_admin import keycloak_admin
+from .services.keycloak_profile import run_profile_sync
 from .services.mailu import mailu
 from .services.nextcloud import nextcloud
 from .services.vaultwarden_sync import run_vaultwarden_sync
@@ -24,7 +27,7 @@ from .services.wger import wger
 from .settings import settings
 from .utils.errors import safe_error_detail
 from .utils.http import extract_bearer_token
-from .utils.logging import LogConfig, configure_logging, get_logger
+from .utils.logging import LogConfig, configure_logging, get_logger, task_context
 from .utils.passwords import random_password
 
 
@@ -35,6 +38,22 @@ db = Database(settings.portal_database_url)
 storage = Storage(db)
 provisioning = ProvisioningManager(db, storage)
 scheduler = CronScheduler(storage, settings.schedule_tick_sec)
+
+
+def _record_event(event_type: str, detail: dict[str, Any] | str | None) -> None:
+    try:
+        storage.record_event(event_type, detail)
+    except Exception:
+        pass
+
+
+def _parse_event_detail(detail: str | None) -> Any:
+    if not isinstance(detail, str) or not detail:
+        return ""
+    try:
+        return json.loads(detail)
+    except Exception:
+        return detail
 
 
 app = FastAPI(title=settings.app_name)
@@ -78,6 +97,11 @@ def _startup() -> None:
         lambda: nextcloud.sync_mail(wait=False),
     )
     scheduler.add_task("schedule.vaultwarden_sync", settings.vaultwarden_sync_cron, run_vaultwarden_sync)
+    scheduler.add_task(
+        "schedule.keycloak_profile",
+        settings.keycloak_profile_cron,
+        run_profile_sync,
+    )
     scheduler.add_task("schedule.wger_admin", settings.wger_admin_cron, lambda: wger.ensure_admin(wait=False))
     scheduler.add_task(
         "schedule.vault_k8s_auth",
@@ -124,6 +148,7 @@ def _startup() -> None:
             "comms_pin_invite_cron": settings.comms_pin_invite_cron,
             "comms_reset_room_cron": settings.comms_reset_room_cron,
             "comms_seed_room_cron": settings.comms_seed_room_cron,
+            "keycloak_profile_cron": settings.keycloak_profile_cron,
         },
     )
 
@@ -175,6 +200,76 @@ def list_access_requests(ctx: AuthContext = Depends(_require_auth)) -> JSONRespo
     return JSONResponse({"requests": output})
 
 
+@app.get("/api/admin/access/flags")
+def list_access_flags(ctx: AuthContext = Depends(_require_auth)) -> JSONResponse:
+    _require_admin(ctx)
+    flags = settings.allowed_flag_groups
+    if keycloak_admin.ready():
+        try:
+            flags = keycloak_admin.list_group_names(exclude={"admin"})
+        except Exception:
+            flags = settings.allowed_flag_groups
+    return JSONResponse({"flags": flags})
+
+
+@app.get("/api/admin/audit/events")
+def list_audit_events(
+    limit: int = 200,
+    event_type: str | None = None,
+    ctx: AuthContext = Depends(_require_auth),
+) -> JSONResponse:
+    _require_admin(ctx)
+    try:
+        rows = storage.list_events(limit=limit, event_type=event_type)
+    except Exception:
+        raise HTTPException(status_code=502, detail="failed to load audit events")
+
+    output: list[dict[str, Any]] = []
+    for row in rows:
+        created_at = row.get("created_at")
+        output.append(
+            {
+                "id": row.get("id"),
+                "event_type": row.get("event_type"),
+                "detail": _parse_event_detail(row.get("detail")),
+                "created_at": created_at.isoformat() if isinstance(created_at, datetime) else "",
+            }
+        )
+    return JSONResponse({"events": output})
+
+
+@app.get("/api/admin/audit/task-runs")
+def list_audit_task_runs(
+    limit: int = 200,
+    request_code: str | None = None,
+    task: str | None = None,
+    ctx: AuthContext = Depends(_require_auth),
+) -> JSONResponse:
+    _require_admin(ctx)
+    try:
+        rows = storage.list_task_runs(limit=limit, request_code=request_code, task=task)
+    except Exception:
+        raise HTTPException(status_code=502, detail="failed to load task runs")
+
+    output: list[dict[str, Any]] = []
+    for row in rows:
+        started_at = row.get("started_at")
+        finished_at = row.get("finished_at")
+        output.append(
+            {
+                "id": row.get("id"),
+                "request_code": row.get("request_code") or "",
+                "task": row.get("task") or "",
+                "status": row.get("status") or "",
+                "detail": _parse_event_detail(row.get("detail")),
+                "started_at": started_at.isoformat() if isinstance(started_at, datetime) else "",
+                "finished_at": finished_at.isoformat() if isinstance(finished_at, datetime) else "",
+                "duration_ms": row.get("duration_ms"),
+            }
+        )
+    return JSONResponse({"task_runs": output})
+
+
 @app.post("/api/admin/access/requests/{username}/approve")
 async def approve_access_request(
     username: str,
@@ -182,61 +277,87 @@ async def approve_access_request(
     ctx: AuthContext = Depends(_require_auth),
 ) -> JSONResponse:
     _require_admin(ctx)
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
+    with task_context("admin.access.approve"):
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
 
-    flags_raw = payload.get("flags") if isinstance(payload, dict) else None
-    flags = [f for f in flags_raw if isinstance(f, str)] if isinstance(flags_raw, list) else []
-    flags = [f for f in flags if f in settings.allowed_flag_groups]
-    note = payload.get("note") if isinstance(payload, dict) else None
-    note = str(note).strip() if isinstance(note, str) else None
+        flags_raw = payload.get("flags") if isinstance(payload, dict) else None
+        flags = [f for f in flags_raw if isinstance(f, str)] if isinstance(flags_raw, list) else []
+        allowed_flags = settings.allowed_flag_groups
+        if keycloak_admin.ready():
+            try:
+                allowed_flags = keycloak_admin.list_group_names(exclude={"admin"})
+            except Exception:
+                allowed_flags = settings.allowed_flag_groups
+        flags = [f for f in flags if f in allowed_flags]
+        note = payload.get("note") if isinstance(payload, dict) else None
+        note = str(note).strip() if isinstance(note, str) else None
 
-    decided_by = ctx.username or ""
-    try:
-        row = db.fetchone(
-            """
-            UPDATE access_requests
-            SET status = 'approved',
-                decided_at = NOW(),
-                decided_by = %s,
-                approval_flags = %s,
-                approval_note = %s
-            WHERE username = %s
-              AND status = 'pending'
-              AND email_verified_at IS NOT NULL
-            RETURNING request_code
-            """,
-            (decided_by or None, flags or None, note, username),
-        )
-    except Exception:
-        raise HTTPException(status_code=502, detail="failed to approve request")
+        decided_by = ctx.username or ""
+        try:
+            row = db.fetchone(
+                """
+                UPDATE access_requests
+                SET status = 'approved',
+                    decided_at = NOW(),
+                    decided_by = %s,
+                    approval_flags = %s,
+                    approval_note = %s
+                WHERE username = %s
+                  AND status = 'pending'
+                  AND email_verified_at IS NOT NULL
+                RETURNING request_code
+                """,
+                (decided_by or None, flags or None, note, username),
+            )
+        except Exception:
+            raise HTTPException(status_code=502, detail="failed to approve request")
 
-    if not row:
+        if not row:
+            logger.info(
+                "access request approval ignored",
+                extra={"event": "access_request_approve", "actor": decided_by, "username": username, "status": "skipped"},
+            )
+            _record_event(
+                "access_request_approve",
+                {
+                    "actor": decided_by,
+                    "username": username,
+                    "status": "skipped",
+                },
+            )
+            return JSONResponse({"ok": True, "request_code": ""})
+
+        request_code = row.get("request_code") or ""
+        if request_code:
+            threading.Thread(
+                target=provisioning.provision_access_request,
+                args=(request_code,),
+                daemon=True,
+            ).start()
         logger.info(
-            "access request approval ignored",
-            extra={"event": "access_request_approve", "actor": decided_by, "username": username, "status": "skipped"},
+            "access request approved",
+            extra={
+                "event": "access_request_approve",
+                "actor": decided_by,
+                "username": username,
+                "request_code": request_code,
+            },
         )
-        return JSONResponse({"ok": True, "request_code": ""})
-
-    request_code = row.get("request_code") or ""
-    if request_code:
-        threading.Thread(
-            target=provisioning.provision_access_request,
-            args=(request_code,),
-            daemon=True,
-        ).start()
-    logger.info(
-        "access request approved",
-        extra={
-            "event": "access_request_approve",
-            "actor": decided_by,
-            "username": username,
-            "request_code": request_code,
-        },
-    )
-    return JSONResponse({"ok": True, "request_code": request_code})
+        _record_event(
+            "access_request_approve",
+            {
+                "actor": decided_by,
+                "username": username,
+                "request_code": request_code,
+                "status": "ok",
+                "flags": flags,
+                "note": note or "",
+            },
+        )
+        return JSONResponse({"ok": True, "request_code": request_code})
 
 
 @app.post("/api/admin/access/requests/{username}/deny")
@@ -246,46 +367,65 @@ async def deny_access_request(
     ctx: AuthContext = Depends(_require_auth),
 ) -> JSONResponse:
     _require_admin(ctx)
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    note = payload.get("note") if isinstance(payload, dict) else None
-    note = str(note).strip() if isinstance(note, str) else None
-    decided_by = ctx.username or ""
+    with task_context("admin.access.deny"):
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        note = payload.get("note") if isinstance(payload, dict) else None
+        note = str(note).strip() if isinstance(note, str) else None
+        decided_by = ctx.username or ""
 
-    try:
-        row = db.fetchone(
-            """
-            UPDATE access_requests
-            SET status = 'denied',
-                decided_at = NOW(),
-                decided_by = %s,
-                denial_note = %s
-            WHERE username = %s AND status = 'pending'
-            RETURNING request_code
-            """,
-            (decided_by or None, note, username),
-        )
-    except Exception:
-        raise HTTPException(status_code=502, detail="failed to deny request")
+        try:
+            row = db.fetchone(
+                """
+                UPDATE access_requests
+                SET status = 'denied',
+                    decided_at = NOW(),
+                    decided_by = %s,
+                    denial_note = %s
+                WHERE username = %s AND status = 'pending'
+                RETURNING request_code
+                """,
+                (decided_by or None, note, username),
+            )
+        except Exception:
+            raise HTTPException(status_code=502, detail="failed to deny request")
 
-    if not row:
+        if not row:
+            logger.info(
+                "access request denial ignored",
+                extra={"event": "access_request_deny", "actor": decided_by, "username": username, "status": "skipped"},
+            )
+            _record_event(
+                "access_request_deny",
+                {
+                    "actor": decided_by,
+                    "username": username,
+                    "status": "skipped",
+                },
+            )
+            return JSONResponse({"ok": True, "request_code": ""})
         logger.info(
-            "access request denial ignored",
-            extra={"event": "access_request_deny", "actor": decided_by, "username": username, "status": "skipped"},
+            "access request denied",
+            extra={
+                "event": "access_request_deny",
+                "actor": decided_by,
+                "username": username,
+                "request_code": row.get("request_code") or "",
+            },
         )
-        return JSONResponse({"ok": True, "request_code": ""})
-    logger.info(
-        "access request denied",
-        extra={
-            "event": "access_request_deny",
-            "actor": decided_by,
-            "username": username,
-            "request_code": row.get("request_code") or "",
-        },
-    )
-    return JSONResponse({"ok": True, "request_code": row.get("request_code")})
+        _record_event(
+            "access_request_deny",
+            {
+                "actor": decided_by,
+                "username": username,
+                "request_code": row.get("request_code") or "",
+                "status": "ok",
+                "note": note or "",
+            },
+        )
+        return JSONResponse({"ok": True, "request_code": row.get("request_code")})
 
 
 @app.post("/api/account/mailu/rotate")
@@ -297,52 +437,89 @@ def rotate_mailu_password(ctx: AuthContext = Depends(_require_auth)) -> JSONResp
     username = ctx.username or ""
     if not username:
         raise HTTPException(status_code=400, detail="missing username")
+    with task_context("account.mailu_rotate"):
+        started = datetime.now(timezone.utc)
+        status = "ok"
+        error_detail = ""
+        sync_enabled = bool(settings.mailu_sync_url)
+        sync_ok = False
+        sync_error = ""
+        nextcloud_sync: dict[str, Any] = {"status": "skipped"}
 
-    logger.info(
-        "mailu password rotate requested",
-        extra={"event": "mailu_rotate", "username": username},
-    )
-    password = random_password()
-    try:
-        keycloak_admin.set_user_attribute(username, "mailu_app_password", password)
-    except Exception:
-        raise HTTPException(status_code=502, detail="failed to update mail password")
-
-    sync_enabled = bool(settings.mailu_sync_url)
-    sync_ok = False
-    sync_error = ""
-    if sync_enabled:
+        logger.info(
+            "mailu password rotate requested",
+            extra={"event": "mailu_rotate", "username": username},
+        )
         try:
-            mailu.sync("ariadne_mailu_rotate")
-            sync_ok = True
+            password = random_password()
+            keycloak_admin.set_user_attribute(username, "mailu_app_password", password)
+
+            if sync_enabled:
+                try:
+                    mailu.sync("ariadne_mailu_rotate")
+                    sync_ok = True
+                except Exception as exc:
+                    sync_error = safe_error_detail(exc, "sync request failed")
+
+            try:
+                nextcloud_sync = nextcloud.sync_mail(username, wait=True)
+            except Exception as exc:
+                nextcloud_sync = {"status": "error", "detail": safe_error_detail(exc, "failed to sync nextcloud")}
+
+            logger.info(
+                "mailu password rotate completed",
+                extra={
+                    "event": "mailu_rotate",
+                    "username": username,
+                    "sync_enabled": sync_enabled,
+                    "sync_ok": sync_ok,
+                    "nextcloud_status": nextcloud_sync.get("status") if isinstance(nextcloud_sync, dict) else "",
+                },
+            )
+            return JSONResponse(
+                {
+                    "password": password,
+                    "sync_enabled": sync_enabled,
+                    "sync_ok": sync_ok,
+                    "sync_error": sync_error,
+                    "nextcloud_sync": nextcloud_sync,
+                }
+            )
+        except HTTPException as exc:
+            status = "error"
+            error_detail = str(exc.detail)
+            raise
         except Exception as exc:
-            sync_error = safe_error_detail(exc, "sync request failed")
-
-    nextcloud_sync: dict[str, Any] = {"status": "skipped"}
-    try:
-        nextcloud_sync = nextcloud.sync_mail(username, wait=True)
-    except Exception as exc:
-        nextcloud_sync = {"status": "error", "detail": safe_error_detail(exc, "failed to sync nextcloud")}
-
-    logger.info(
-        "mailu password rotate completed",
-        extra={
-            "event": "mailu_rotate",
-            "username": username,
-            "sync_enabled": sync_enabled,
-            "sync_ok": sync_ok,
-            "nextcloud_status": nextcloud_sync.get("status") if isinstance(nextcloud_sync, dict) else "",
-        },
-    )
-    return JSONResponse(
-        {
-            "password": password,
-            "sync_enabled": sync_enabled,
-            "sync_ok": sync_ok,
-            "sync_error": sync_error,
-            "nextcloud_sync": nextcloud_sync,
-        }
-    )
+            status = "error"
+            error_detail = safe_error_detail(exc, "mailu rotate failed")
+            raise HTTPException(status_code=502, detail=error_detail)
+        finally:
+            finished = datetime.now(timezone.utc)
+            duration_sec = (finished - started).total_seconds()
+            record_task_run("mailu_rotate", status, duration_sec)
+            try:
+                storage.record_task_run(
+                    None,
+                    "mailu_rotate",
+                    status,
+                    error_detail or None,
+                    started,
+                    finished,
+                    int(duration_sec * 1000),
+                )
+            except Exception:
+                pass
+            _record_event(
+                "mailu_rotate",
+                {
+                    "username": username,
+                    "status": status,
+                    "sync_enabled": sync_enabled,
+                    "sync_ok": sync_ok,
+                    "nextcloud_status": nextcloud_sync.get("status") if isinstance(nextcloud_sync, dict) else "",
+                    "error": error_detail,
+                },
+            )
 
 
 @app.post("/api/account/wger/reset")
@@ -355,41 +532,72 @@ def reset_wger_password(ctx: AuthContext = Depends(_require_auth)) -> JSONRespon
     if not username:
         raise HTTPException(status_code=400, detail="missing username")
 
-    mailu_email = f"{username}@{settings.mailu_domain}"
-    try:
-        user = keycloak_admin.find_user(username) or {}
-        attrs = user.get("attributes") if isinstance(user, dict) else None
-        if isinstance(attrs, dict):
-            raw_mailu = attrs.get("mailu_email")
-            if isinstance(raw_mailu, list) and raw_mailu:
-                mailu_email = str(raw_mailu[0])
-            elif isinstance(raw_mailu, str) and raw_mailu:
-                mailu_email = raw_mailu
-    except Exception:
-        pass
+    with task_context("account.wger_reset"):
+        mailu_email = f"{username}@{settings.mailu_domain}"
+        try:
+            user = keycloak_admin.find_user(username) or {}
+            attrs = user.get("attributes") if isinstance(user, dict) else None
+            if isinstance(attrs, dict):
+                raw_mailu = attrs.get("mailu_email")
+                if isinstance(raw_mailu, list) and raw_mailu:
+                    mailu_email = str(raw_mailu[0])
+                elif isinstance(raw_mailu, str) and raw_mailu:
+                    mailu_email = raw_mailu
+        except Exception:
+            pass
 
-    logger.info("wger password reset requested", extra={"event": "wger_reset", "username": username})
-    password = random_password()
-    try:
-        result = wger.sync_user(username, mailu_email, password, wait=True)
-        status_val = result.get("status") if isinstance(result, dict) else "error"
-        if status_val != "ok":
-            raise RuntimeError(f"wger sync {status_val}")
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wger sync failed"))
+        started = datetime.now(timezone.utc)
+        status = "ok"
+        error_detail = ""
+        logger.info("wger password reset requested", extra={"event": "wger_reset", "username": username})
+        try:
+            password = random_password()
+            result = wger.sync_user(username, mailu_email, password, wait=True)
+            status_val = result.get("status") if isinstance(result, dict) else "error"
+            if status_val != "ok":
+                raise RuntimeError(f"wger sync {status_val}")
 
-    try:
-        keycloak_admin.set_user_attribute(username, "wger_password", password)
-        keycloak_admin.set_user_attribute(
-            username,
-            "wger_password_updated_at",
-            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        )
-    except Exception:
-        raise HTTPException(status_code=502, detail="failed to store wger password")
+            keycloak_admin.set_user_attribute(username, "wger_password", password)
+            keycloak_admin.set_user_attribute(
+                username,
+                "wger_password_updated_at",
+                datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
 
-    logger.info("wger password reset completed", extra={"event": "wger_reset", "username": username})
-    return JSONResponse({"status": "ok", "password": password})
+            logger.info("wger password reset completed", extra={"event": "wger_reset", "username": username})
+            return JSONResponse({"status": "ok", "password": password})
+        except HTTPException as exc:
+            status = "error"
+            error_detail = str(exc.detail)
+            raise
+        except Exception as exc:
+            status = "error"
+            error_detail = safe_error_detail(exc, "wger sync failed")
+            raise HTTPException(status_code=502, detail=error_detail)
+        finally:
+            finished = datetime.now(timezone.utc)
+            duration_sec = (finished - started).total_seconds()
+            record_task_run("wger_reset", status, duration_sec)
+            try:
+                storage.record_task_run(
+                    None,
+                    "wger_reset",
+                    status,
+                    error_detail or None,
+                    started,
+                    finished,
+                    int(duration_sec * 1000),
+                )
+            except Exception:
+                pass
+            _record_event(
+                "wger_reset",
+                {
+                    "username": username,
+                    "status": status,
+                    "error": error_detail,
+                },
+            )
 
 
 @app.post("/api/account/firefly/reset")
@@ -402,41 +610,72 @@ def reset_firefly_password(ctx: AuthContext = Depends(_require_auth)) -> JSONRes
     if not username:
         raise HTTPException(status_code=400, detail="missing username")
 
-    mailu_email = f"{username}@{settings.mailu_domain}"
-    try:
-        user = keycloak_admin.find_user(username) or {}
-        attrs = user.get("attributes") if isinstance(user, dict) else None
-        if isinstance(attrs, dict):
-            raw_mailu = attrs.get("mailu_email")
-            if isinstance(raw_mailu, list) and raw_mailu:
-                mailu_email = str(raw_mailu[0])
-            elif isinstance(raw_mailu, str) and raw_mailu:
-                mailu_email = raw_mailu
-    except Exception:
-        pass
+    with task_context("account.firefly_reset"):
+        mailu_email = f"{username}@{settings.mailu_domain}"
+        try:
+            user = keycloak_admin.find_user(username) or {}
+            attrs = user.get("attributes") if isinstance(user, dict) else None
+            if isinstance(attrs, dict):
+                raw_mailu = attrs.get("mailu_email")
+                if isinstance(raw_mailu, list) and raw_mailu:
+                    mailu_email = str(raw_mailu[0])
+                elif isinstance(raw_mailu, str) and raw_mailu:
+                    mailu_email = raw_mailu
+        except Exception:
+            pass
 
-    logger.info("firefly password reset requested", extra={"event": "firefly_reset", "username": username})
-    password = random_password(24)
-    try:
-        result = firefly.sync_user(mailu_email, password, wait=True)
-        status_val = result.get("status") if isinstance(result, dict) else "error"
-        if status_val != "ok":
-            raise RuntimeError(f"firefly sync {status_val}")
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=safe_error_detail(exc, "firefly sync failed"))
+        started = datetime.now(timezone.utc)
+        status = "ok"
+        error_detail = ""
+        logger.info("firefly password reset requested", extra={"event": "firefly_reset", "username": username})
+        try:
+            password = random_password(24)
+            result = firefly.sync_user(mailu_email, password, wait=True)
+            status_val = result.get("status") if isinstance(result, dict) else "error"
+            if status_val != "ok":
+                raise RuntimeError(f"firefly sync {status_val}")
 
-    try:
-        keycloak_admin.set_user_attribute(username, "firefly_password", password)
-        keycloak_admin.set_user_attribute(
-            username,
-            "firefly_password_updated_at",
-            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        )
-    except Exception:
-        raise HTTPException(status_code=502, detail="failed to store firefly password")
+            keycloak_admin.set_user_attribute(username, "firefly_password", password)
+            keycloak_admin.set_user_attribute(
+                username,
+                "firefly_password_updated_at",
+                datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
 
-    logger.info("firefly password reset completed", extra={"event": "firefly_reset", "username": username})
-    return JSONResponse({"status": "ok", "password": password})
+            logger.info("firefly password reset completed", extra={"event": "firefly_reset", "username": username})
+            return JSONResponse({"status": "ok", "password": password})
+        except HTTPException as exc:
+            status = "error"
+            error_detail = str(exc.detail)
+            raise
+        except Exception as exc:
+            status = "error"
+            error_detail = safe_error_detail(exc, "firefly sync failed")
+            raise HTTPException(status_code=502, detail=error_detail)
+        finally:
+            finished = datetime.now(timezone.utc)
+            duration_sec = (finished - started).total_seconds()
+            record_task_run("firefly_reset", status, duration_sec)
+            try:
+                storage.record_task_run(
+                    None,
+                    "firefly_reset",
+                    status,
+                    error_detail or None,
+                    started,
+                    finished,
+                    int(duration_sec * 1000),
+                )
+            except Exception:
+                pass
+            _record_event(
+                "firefly_reset",
+                {
+                    "username": username,
+                    "status": status,
+                    "error": error_detail,
+                },
+            )
 
 
 @app.post("/api/account/nextcloud/mail/sync")
@@ -449,30 +688,65 @@ async def nextcloud_mail_sync(request: Request, ctx: AuthContext = Depends(_requ
     if not username:
         raise HTTPException(status_code=400, detail="missing username")
 
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    wait = bool(payload.get("wait", True)) if isinstance(payload, dict) else True
+    with task_context("account.nextcloud_sync"):
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        wait = bool(payload.get("wait", True)) if isinstance(payload, dict) else True
 
-    logger.info(
-        "nextcloud mail sync requested",
-        extra={"event": "nextcloud_sync", "username": username, "wait": wait},
-    )
-    try:
-        result = nextcloud.sync_mail(username, wait=wait)
+        started = datetime.now(timezone.utc)
+        status = "ok"
+        error_detail = ""
         logger.info(
-            "nextcloud mail sync completed",
-            extra={
-                "event": "nextcloud_sync",
-                "username": username,
-                "status": result.get("status") if isinstance(result, dict) else "",
-            },
+            "nextcloud mail sync requested",
+            extra={"event": "nextcloud_sync", "username": username, "wait": wait},
         )
-        return JSONResponse(result)
-    except Exception as exc:
-        logger.info(
-            "nextcloud mail sync failed",
-            extra={"event": "nextcloud_sync", "username": username, "error": safe_error_detail(exc, "failed")},
-        )
-        raise HTTPException(status_code=502, detail=safe_error_detail(exc, "failed to sync nextcloud mail"))
+        try:
+            result = nextcloud.sync_mail(username, wait=wait)
+            logger.info(
+                "nextcloud mail sync completed",
+                extra={
+                    "event": "nextcloud_sync",
+                    "username": username,
+                    "status": result.get("status") if isinstance(result, dict) else "",
+                },
+            )
+            return JSONResponse(result)
+        except HTTPException as exc:
+            status = "error"
+            error_detail = str(exc.detail)
+            raise
+        except Exception as exc:
+            status = "error"
+            error_detail = safe_error_detail(exc, "failed to sync nextcloud mail")
+            logger.info(
+                "nextcloud mail sync failed",
+                extra={"event": "nextcloud_sync", "username": username, "error": error_detail},
+            )
+            raise HTTPException(status_code=502, detail=error_detail)
+        finally:
+            finished = datetime.now(timezone.utc)
+            duration_sec = (finished - started).total_seconds()
+            record_task_run("nextcloud_sync", status, duration_sec)
+            try:
+                storage.record_task_run(
+                    None,
+                    "nextcloud_sync",
+                    status,
+                    error_detail or None,
+                    started,
+                    finished,
+                    int(duration_sec * 1000),
+                )
+            except Exception:
+                pass
+            _record_event(
+                "nextcloud_sync",
+                {
+                    "username": username,
+                    "status": status,
+                    "wait": wait,
+                    "error": error_detail,
+                },
+            )

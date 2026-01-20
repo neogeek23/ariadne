@@ -127,6 +127,7 @@ class Settings:
     comms_pin_invite_cron: str
     comms_reset_room_cron: str
     comms_seed_room_cron: str
+    keycloak_profile_cron: str
 
     metrics_path: str
 
@@ -238,6 +239,7 @@ class Settings:
             comms_pin_invite_cron=_env("ARIADNE_SCHEDULE_COMMS_PIN_INVITE", "*/30 * * * *"),
             comms_reset_room_cron=_env("ARIADNE_SCHEDULE_COMMS_RESET_ROOM", "0 0 1 1 *"),
             comms_seed_room_cron=_env("ARIADNE_SCHEDULE_COMMS_SEED_ROOM", "*/10 * * * *"),
+            keycloak_profile_cron=_env("ARIADNE_SCHEDULE_KEYCLOAK_PROFILE", "0 */6 * * *"),
             metrics_path=_env("METRICS_PATH", "/metrics"),
         )
 

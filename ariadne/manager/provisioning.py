@@ -115,6 +115,13 @@ class ProvisioningManager:
             "provisioning started",
             extra={"event": "provision_start", "request_code": request_code},
         )
+        try:
+            self._storage.record_event(
+                "provision_start",
+                {"request_code": request_code},
+            )
+        except Exception:
+            pass
 
         with self._db.connection() as conn:
             lock_id = _advisory_lock_id(request_code)
@@ -219,6 +226,16 @@ class ProvisioningManager:
                         if isinstance(actions, list) and "CONFIGURE_TOTP" in actions:
                             new_actions = [a for a in actions if a != "CONFIGURE_TOTP"]
                             keycloak_admin.update_user_safe(user_id, {"requiredActions": new_actions})
+                        email_value = full.get("email")
+                        if (
+                            (not isinstance(email_value, str) or not email_value.strip())
+                            and isinstance(email_verified_at, datetime)
+                            and contact_email.strip()
+                        ):
+                            keycloak_admin.update_user_safe(
+                                user_id,
+                                {"email": contact_email.strip(), "emailVerified": True},
+                            )
                         if isinstance(attrs, dict):
                             existing = _extract_attr(attrs, MAILU_EMAIL_ATTR)
                             if existing:
@@ -469,13 +486,35 @@ class ProvisioningManager:
                             "status": "awaiting_onboarding",
                         },
                     )
+                    try:
+                        self._storage.record_event(
+                            "provision_complete",
+                            {
+                                "request_code": request_code,
+                                "username": username,
+                                "status": "awaiting_onboarding",
+                            },
+                        )
+                    except Exception:
+                        pass
                     return ProvisionOutcome(ok=True, status="awaiting_onboarding")
 
+                pending_status = "accounts_building" if status == "accounts_building" else status
                 logger.info(
                     "provisioning pending",
-                    extra={"event": "provision_pending", "request_code": request_code, "status": "accounts_building"},
+                    extra={"event": "provision_pending", "request_code": request_code, "status": pending_status},
                 )
-                return ProvisionOutcome(ok=False, status="accounts_building")
+                try:
+                    self._storage.record_event(
+                        "provision_pending",
+                        {
+                            "request_code": request_code,
+                            "status": pending_status,
+                        },
+                    )
+                except Exception:
+                    pass
+                return ProvisionOutcome(ok=False, status=pending_status)
             finally:
                 conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
 
@@ -538,6 +577,19 @@ class ProvisioningManager:
                 "detail": detail or "",
             },
         )
+        try:
+            self._storage.record_event(
+                "provision_task",
+                {
+                    "request_code": request_code,
+                    "task": task,
+                    "status": status,
+                    "duration_sec": round(duration_sec, 3),
+                    "detail": detail or "",
+                },
+            )
+        except Exception:
+            pass
         try:
             self._storage.record_task_run(
                 request_code,

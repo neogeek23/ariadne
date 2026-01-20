@@ -3,12 +3,17 @@ from __future__ import annotations
 from typing import Any
 
 from ..k8s.jobs import JobSpawner
+from ..k8s.manifests import load_cronjob_manifest
 from ..settings import settings
 
 
 class FireflyService:
     def __init__(self) -> None:
-        self._spawner = JobSpawner(settings.firefly_namespace, settings.firefly_user_sync_cronjob)
+        self._spawner = JobSpawner(
+            settings.firefly_namespace,
+            settings.firefly_user_sync_cronjob,
+            load_cronjob_manifest("finance/firefly-user-sync-cronjob.yaml"),
+        )
 
     def sync_user(self, email: str, password: str, wait: bool = True) -> dict[str, Any]:
         email = (email or "").strip()

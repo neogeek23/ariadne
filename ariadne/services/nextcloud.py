@@ -3,12 +3,17 @@ from __future__ import annotations
 from typing import Any
 
 from ..k8s.jobs import JobSpawner
+from ..k8s.manifests import load_cronjob_manifest
 from ..settings import settings
 
 
 class NextcloudService:
     def __init__(self) -> None:
-        self._spawner = JobSpawner(settings.nextcloud_namespace, settings.nextcloud_mail_sync_cronjob)
+        self._spawner = JobSpawner(
+            settings.nextcloud_namespace,
+            settings.nextcloud_mail_sync_cronjob,
+            load_cronjob_manifest("nextcloud-mail-sync/cronjob.yaml"),
+        )
 
     def sync_mail(self, username: str | None = None, wait: bool = True) -> dict[str, Any]:
         if not settings.nextcloud_namespace or not settings.nextcloud_mail_sync_cronjob:

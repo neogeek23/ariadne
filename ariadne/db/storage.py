@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import json
 from typing import Any, Iterable
 
 from .database import Database
@@ -246,10 +247,86 @@ class Storage:
             ),
         )
 
-    def record_event(self, event_type: str, detail: str | None) -> None:
+    def record_event(self, event_type: str, detail: dict[str, Any] | str | None) -> None:
+        payload = detail
+        if isinstance(detail, dict):
+            payload = json.dumps(detail, ensure_ascii=True)
         self._db.execute(
             "INSERT INTO ariadne_events (event_type, detail) VALUES (%s, %s)",
-            (event_type, detail),
+            (event_type, payload),
+        )
+
+    def list_events(self, limit: int = 200, event_type: str | None = None) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit or 200), 500))
+        if event_type:
+            return self._db.fetchall(
+                """
+                SELECT id, event_type, detail, created_at
+                FROM ariadne_events
+                WHERE event_type = %s
+                ORDER BY created_at DESC
+                LIMIT %s
+                """,
+                (event_type, limit),
+            )
+        return self._db.fetchall(
+            """
+            SELECT id, event_type, detail, created_at
+            FROM ariadne_events
+            ORDER BY created_at DESC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+
+    def list_task_runs(
+        self,
+        limit: int = 200,
+        request_code: str | None = None,
+        task: str | None = None,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit or 200), 500))
+        if request_code and task:
+            return self._db.fetchall(
+                """
+                SELECT id, request_code, task, status, detail, started_at, finished_at, duration_ms
+                FROM ariadne_task_runs
+                WHERE request_code = %s AND task = %s
+                ORDER BY started_at DESC
+                LIMIT %s
+                """,
+                (request_code, task, limit),
+            )
+        if request_code:
+            return self._db.fetchall(
+                """
+                SELECT id, request_code, task, status, detail, started_at, finished_at, duration_ms
+                FROM ariadne_task_runs
+                WHERE request_code = %s
+                ORDER BY started_at DESC
+                LIMIT %s
+                """,
+                (request_code, limit),
+            )
+        if task:
+            return self._db.fetchall(
+                """
+                SELECT id, request_code, task, status, detail, started_at, finished_at, duration_ms
+                FROM ariadne_task_runs
+                WHERE task = %s
+                ORDER BY started_at DESC
+                LIMIT %s
+                """,
+                (task, limit),
+            )
+        return self._db.fetchall(
+            """
+            SELECT id, request_code, task, status, detail, started_at, finished_at, duration_ms
+            FROM ariadne_task_runs
+            ORDER BY started_at DESC
+            LIMIT %s
+            """,
+            (limit,),
         )
 
     @staticmethod

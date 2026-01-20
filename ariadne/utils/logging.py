@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+import contextvars
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -55,12 +57,25 @@ class JsonFormatter(logging.Formatter):
         for key, value in record.__dict__.items():
             if key in _STANDARD_ATTRS or key in payload:
                 continue
+            if key == "taskName" and value is None:
+                continue
             payload[key] = value
 
         return json.dumps(payload, ensure_ascii=True)
 
 
 _LOGGING_CONFIGURED = False
+_TASK_NAME: contextvars.ContextVar[str | None] = contextvars.ContextVar("ariadne_task_name", default=None)
+
+
+class _ContextFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        task_value = getattr(record, "taskName", None)
+        if not task_value:
+            task_name = _TASK_NAME.get()
+            if task_name:
+                record.taskName = task_name
+        return True
 
 
 def configure_logging(config: LogConfig | None = None) -> None:
@@ -75,6 +90,7 @@ def configure_logging(config: LogConfig | None = None) -> None:
 
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter())
+    handler.addFilter(_ContextFilter())
 
     root = logging.getLogger()
     root.setLevel(level)
@@ -86,3 +102,12 @@ def configure_logging(config: LogConfig | None = None) -> None:
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
+
+
+@contextmanager
+def task_context(name: str | None) -> Any:
+    token = _TASK_NAME.set(name)
+    try:
+        yield
+    finally:
+        _TASK_NAME.reset(token)

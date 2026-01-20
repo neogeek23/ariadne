@@ -3,15 +3,32 @@ from __future__ import annotations
 from typing import Any
 
 from ..k8s.jobs import JobSpawner
+from ..k8s.manifests import load_cronjob_manifest
 from ..settings import settings
 
 
 class CommsService:
     def __init__(self) -> None:
-        self._guest_name_spawner = JobSpawner(settings.comms_namespace, settings.comms_guest_name_cronjob)
-        self._pin_invite_spawner = JobSpawner(settings.comms_namespace, settings.comms_pin_invite_cronjob)
-        self._reset_room_spawner = JobSpawner(settings.comms_namespace, settings.comms_reset_room_cronjob)
-        self._seed_room_spawner = JobSpawner(settings.comms_namespace, settings.comms_seed_room_cronjob)
+        self._guest_name_spawner = JobSpawner(
+            settings.comms_namespace,
+            settings.comms_guest_name_cronjob,
+            load_cronjob_manifest("comms/guest-name-job.yaml"),
+        )
+        self._pin_invite_spawner = JobSpawner(
+            settings.comms_namespace,
+            settings.comms_pin_invite_cronjob,
+            load_cronjob_manifest("comms/pin-othrys-job.yaml"),
+        )
+        self._reset_room_spawner = JobSpawner(
+            settings.comms_namespace,
+            settings.comms_reset_room_cronjob,
+            load_cronjob_manifest("comms/reset-othrys-room-job.yaml"),
+        )
+        self._seed_room_spawner = JobSpawner(
+            settings.comms_namespace,
+            settings.comms_seed_room_cronjob,
+            load_cronjob_manifest("comms/seed-othrys-room.yaml"),
+        )
 
     def _trigger(self, spawner: JobSpawner, label_suffix: str, wait: bool) -> dict[str, Any]:
         if wait:

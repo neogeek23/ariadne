@@ -38,6 +38,10 @@ ARIADNE_TABLES_SQL = [
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    """
+    CREATE INDEX IF NOT EXISTS ariadne_events_type_idx
+      ON ariadne_events (event_type, created_at)
+    """,
 ]
 
 ARIADNE_ACCESS_REQUEST_ALTER = [

@@ -235,5 +235,28 @@ class KeycloakAdminClient:
                 return users
             first += page_size
 
+    def list_groups(self, max_groups: int = 200) -> list[dict[str, Any]]:
+        url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/groups"
+        params = {"max": str(max_groups)}
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(url, params=params, headers=self._headers())
+            resp.raise_for_status()
+            payload = resp.json()
+            if not isinstance(payload, list):
+                return []
+            return [item for item in payload if isinstance(item, dict)]
+
+    def list_group_names(self, exclude: set[str] | None = None) -> list[str]:
+        exclude = {name.strip() for name in (exclude or set()) if name.strip()}
+        names: list[str] = []
+        for group in self.list_groups():
+            name = group.get("name")
+            if isinstance(name, str) and name.strip():
+                normalized = name.strip()
+                if normalized in exclude:
+                    continue
+                names.append(normalized)
+        return sorted(set(names))
+
 
 keycloak_admin = KeycloakAdminClient()
