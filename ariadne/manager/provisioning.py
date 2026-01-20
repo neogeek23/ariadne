@@ -218,7 +218,7 @@ class ProvisioningManager:
                         actions = full.get("requiredActions")
                         if isinstance(actions, list) and "CONFIGURE_TOTP" in actions:
                             new_actions = [a for a in actions if a != "CONFIGURE_TOTP"]
-                            keycloak_admin.update_user(user_id, {"requiredActions": new_actions})
+                            keycloak_admin.update_user_safe(user_id, {"requiredActions": new_actions})
                         if isinstance(attrs, dict):
                             existing = _extract_attr(attrs, MAILU_EMAIL_ATTR)
                             if existing:

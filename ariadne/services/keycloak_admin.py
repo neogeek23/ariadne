@@ -14,6 +14,36 @@ class KeycloakAdminClient:
         self._expires_at: float = 0.0
         self._group_id_cache: dict[str, str] = {}
 
+    @staticmethod
+    def _safe_update_payload(full: dict[str, Any]) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        username = full.get("username")
+        if isinstance(username, str):
+            payload["username"] = username
+        enabled = full.get("enabled")
+        if isinstance(enabled, bool):
+            payload["enabled"] = enabled
+        email = full.get("email")
+        if isinstance(email, str):
+            payload["email"] = email
+        email_verified = full.get("emailVerified")
+        if isinstance(email_verified, bool):
+            payload["emailVerified"] = email_verified
+        first_name = full.get("firstName")
+        if isinstance(first_name, str):
+            payload["firstName"] = first_name
+        last_name = full.get("lastName")
+        if isinstance(last_name, str):
+            payload["lastName"] = last_name
+
+        actions = full.get("requiredActions")
+        if isinstance(actions, list):
+            payload["requiredActions"] = [a for a in actions if isinstance(a, str)]
+
+        attrs = full.get("attributes")
+        payload["attributes"] = attrs if isinstance(attrs, dict) else {}
+        return payload
+
     def ready(self) -> bool:
         return bool(settings.keycloak_admin_client_id and settings.keycloak_admin_client_secret)
 
@@ -101,6 +131,21 @@ class KeycloakAdminClient:
             resp = client.put(url, headers={**self._headers(), "Content-Type": "application/json"}, json=payload)
             resp.raise_for_status()
 
+    def update_user_safe(self, user_id: str, payload: dict[str, Any]) -> None:
+        full = self.get_user(user_id)
+        merged = self._safe_update_payload(full)
+        for key, value in payload.items():
+            if key == "attributes":
+                attrs = merged.get("attributes")
+                if not isinstance(attrs, dict):
+                    attrs = {}
+                if isinstance(value, dict):
+                    attrs.update(value)
+                merged["attributes"] = attrs
+                continue
+            merged[key] = value
+        self.update_user(user_id, merged)
+
     def create_user(self, payload: dict[str, Any]) -> str:
         url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/users"
         with httpx.Client(timeout=10.0) as client:
@@ -130,11 +175,13 @@ class KeycloakAdminClient:
             raise RuntimeError("user id missing")
 
         full = self.get_user(user_id)
-        attrs = full.get("attributes") or {}
+        payload = self._safe_update_payload(full)
+        attrs = payload.get("attributes")
         if not isinstance(attrs, dict):
             attrs = {}
         attrs[key] = [value]
-        self.update_user(user_id, {"attributes": attrs})
+        payload["attributes"] = attrs
+        self.update_user(user_id, payload)
 
     def get_group_id(self, group_name: str) -> str | None:
         cached = self._group_id_cache.get(group_name)
