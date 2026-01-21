@@ -470,8 +470,22 @@ class ProvisioningManager:
         email = self._require_verified_email(ctx)
         self._ensure_email_unused(email, ctx.username)
         payload = self._new_user_payload(ctx.username, email, ctx.mailu_email)
-        created_id = keycloak_admin.create_user(payload)
-        return keycloak_admin.get_user(created_id)
+        try:
+            created_id = keycloak_admin.create_user(payload)
+            return keycloak_admin.get_user(created_id)
+        except Exception as exc:
+            detail = safe_error_detail(exc, "create user failed")
+            logger.warning(
+                "keycloak create user failed, checking for existing user",
+                extra={"event": "keycloak_user_fallback", "username": ctx.username, "detail": detail},
+            )
+            user = keycloak_admin.find_user(ctx.username)
+            if user:
+                return user
+            user = keycloak_admin.find_user_by_email(email)
+            if user:
+                return user
+            raise
 
     def _fetch_full_user(self, user_id: str, fallback: dict[str, Any]) -> dict[str, Any]:
         try:
