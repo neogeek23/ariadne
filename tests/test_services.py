@@ -466,9 +466,16 @@ def test_mailu_sync_retries_on_password_limit(monkeypatch) -> None:
         mailu_system_password="",
     )
     monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
-    monkeypatch.setattr("ariadne.services.mailu.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr(mailu_module.keycloak_admin, "ready", lambda: True)
+    update_calls: list[tuple[str, dict[str, object]]] = []
     monkeypatch.setattr(
-        "ariadne.services.mailu.keycloak_admin.iter_users",
+        mailu_module.keycloak_admin,
+        "update_user_safe",
+        lambda user_id, payload: update_calls.append((user_id, payload)),
+    )
+    monkeypatch.setattr(
+        mailu_module.keycloak_admin,
+        "iter_users",
         lambda *args, **kwargs: [
             {
                 "id": "1",
@@ -485,7 +492,8 @@ def test_mailu_sync_retries_on_password_limit(monkeypatch) -> None:
 
     set_calls: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
-        "ariadne.services.mailu.keycloak_admin.set_user_attribute",
+        mailu_module.keycloak_admin,
+        "set_user_attribute",
         lambda username, key, value: set_calls.append((username, key, value)),
     )
 
@@ -513,8 +521,11 @@ def test_mailu_sync_retries_on_password_limit(monkeypatch) -> None:
     summary = svc.sync("provision", force=True)
 
     assert summary.processed == 1
+    assert update_calls
     assert call_count["count"] == 2
     assert set_calls
+
+
 def test_mailu_sync_skips_disabled(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
         mailu_domain="bstein.dev",
