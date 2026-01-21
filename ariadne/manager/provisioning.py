@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from ..db.database import Database
-from ..db.storage import REQUIRED_TASKS, Storage
+from ..db.storage import REQUIRED_TASKS, Storage, TaskRunRecord
 from ..metrics.metrics import record_task_run, set_access_request_counts
 from ..services.firefly import firefly
 from ..services.keycloak_admin import keycloak_admin
@@ -38,6 +38,21 @@ logger = get_logger(__name__)
 class ProvisionOutcome:
     ok: bool
     status: str
+
+
+@dataclass
+class RequestContext:
+    request_code: str
+    username: str
+    contact_email: str
+    email_verified_at: datetime | None
+    status: str
+    initial_password: str | None
+    revealed_at: datetime | None
+    attempted_at: datetime | None
+    approval_flags: list[str]
+    user_id: str = ""
+    mailu_email: str = ""
 
 
 def _advisory_lock_id(request_code: str) -> int:
@@ -104,6 +119,39 @@ class ProvisioningManager:
                 payload[status] = count
         set_access_request_counts(payload)
 
+    def _load_request(self, conn, request_code: str) -> RequestContext | None:
+        row = conn.execute(
+            """
+            SELECT username,
+                   contact_email,
+                   email_verified_at,
+                   status,
+                   initial_password,
+                   initial_password_revealed_at,
+                   provision_attempted_at,
+                   approval_flags
+            FROM access_requests
+            WHERE request_code = %s
+            """,
+            (request_code,),
+        ).fetchone()
+        if not row:
+            return None
+
+        username = str(row.get("username") or "")
+        return RequestContext(
+            request_code=request_code,
+            username=username,
+            contact_email=str(row.get("contact_email") or ""),
+            email_verified_at=row.get("email_verified_at"),
+            status=str(row.get("status") or ""),
+            initial_password=row.get("initial_password"),
+            revealed_at=row.get("initial_password_revealed_at"),
+            attempted_at=row.get("provision_attempted_at"),
+            approval_flags=row.get("approval_flags") if isinstance(row.get("approval_flags"), list) else [],
+            mailu_email=f"{username}@{settings.mailu_domain}",
+        )
+
     def provision_access_request(self, request_code: str) -> ProvisionOutcome:
         if not request_code:
             return ProvisionOutcome(ok=False, status="unknown")
@@ -111,6 +159,55 @@ class ProvisioningManager:
             return ProvisionOutcome(ok=False, status="accounts_building")
 
         required_tasks = list(REQUIRED_TASKS)
+        self._log_provision_start(request_code)
+
+        with self._db.connection() as conn:
+            lock_id = _advisory_lock_id(request_code)
+            locked_row = conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (lock_id,)).fetchone()
+            if not locked_row or not locked_row.get("locked"):
+                return ProvisionOutcome(ok=False, status="accounts_building")
+            try:
+                return self._provision_locked(conn, request_code, required_tasks)
+            finally:
+                conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
+
+    def _provision_locked(
+        self,
+        conn,
+        request_code: str,
+        required_tasks: list[str],
+    ) -> ProvisionOutcome:
+        ctx = self._load_request(conn, request_code)
+        if not ctx:
+            return ProvisionOutcome(ok=False, status="unknown")
+
+        self._transition_to_building(conn, ctx)
+        if not self._status_allowed(ctx):
+            return ProvisionOutcome(ok=False, status=ctx.status or "unknown")
+
+        self._ensure_task_rows(conn, ctx.request_code, required_tasks)
+        if not self._mark_attempt(conn, ctx):
+            return ProvisionOutcome(ok=False, status="accounts_building")
+
+        return self._run_task_pipeline(conn, ctx, required_tasks)
+
+    def _run_task_pipeline(
+        self,
+        conn,
+        ctx: RequestContext,
+        required_tasks: list[str],
+    ) -> ProvisionOutcome:
+        if not self._ensure_keycloak_user(conn, ctx):
+            return ProvisionOutcome(ok=False, status="accounts_building")
+        if not self._run_account_tasks(conn, ctx):
+            return ProvisionOutcome(ok=False, status="accounts_building")
+        if self._all_tasks_ok(conn, ctx.request_code, required_tasks):
+            return self._complete_provisioning(conn, ctx)
+
+        pending_status = "accounts_building" if ctx.status == "accounts_building" else ctx.status
+        return self._pending_provisioning(ctx, pending_status)
+
+    def _log_provision_start(self, request_code: str) -> None:
         logger.info(
             "provisioning started",
             extra={"event": "provision_start", "request_code": request_code},
@@ -123,400 +220,102 @@ class ProvisioningManager:
         except Exception:
             pass
 
-        with self._db.connection() as conn:
-            lock_id = _advisory_lock_id(request_code)
-            locked_row = conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (lock_id,)).fetchone()
-            if not locked_row or not locked_row.get("locked"):
-                return ProvisionOutcome(ok=False, status="accounts_building")
+    def _transition_to_building(self, conn, ctx: RequestContext) -> None:
+        if ctx.status != "approved":
+            return
+        conn.execute(
+            """
+            UPDATE access_requests
+            SET status = 'accounts_building'
+            WHERE request_code = %s AND status = 'approved'
+            """,
+            (ctx.request_code,),
+        )
+        ctx.status = "accounts_building"
 
-            try:
-                row = conn.execute(
-                    """
-                    SELECT username,
-                           contact_email,
-                           email_verified_at,
-                           status,
-                           initial_password,
-                           initial_password_revealed_at,
-                           provision_attempted_at,
-                           approval_flags
-                    FROM access_requests
-                    WHERE request_code = %s
-                    """,
-                    (request_code,),
-                ).fetchone()
-                if not row:
-                    return ProvisionOutcome(ok=False, status="unknown")
+    def _status_allowed(self, ctx: RequestContext) -> bool:
+        return ctx.status in {"accounts_building", "awaiting_onboarding", "ready"}
 
-                username = str(row.get("username") or "")
-                contact_email = str(row.get("contact_email") or "")
-                email_verified_at = row.get("email_verified_at")
-                status = str(row.get("status") or "")
-                initial_password = row.get("initial_password")
-                revealed_at = row.get("initial_password_revealed_at")
-                attempted_at = row.get("provision_attempted_at")
-                approval_flags = row.get("approval_flags") if isinstance(row.get("approval_flags"), list) else []
+    def _mark_attempt(self, conn, ctx: RequestContext) -> bool:
+        if ctx.status != "accounts_building":
+            return True
+        if not self._ready_for_retry(ctx):
+            return False
+        conn.execute(
+            "UPDATE access_requests SET provision_attempted_at = NOW() WHERE request_code = %s",
+            (ctx.request_code,),
+        )
+        return True
 
-                if status == "approved":
-                    conn.execute(
-                        """
-                        UPDATE access_requests
-                        SET status = 'accounts_building'
-                        WHERE request_code = %s AND status = 'approved'
-                        """,
-                        (request_code,),
-                    )
-                    status = "accounts_building"
+    def _run_account_tasks(self, conn, ctx: RequestContext) -> bool:
+        self._ensure_keycloak_password(conn, ctx)
+        self._ensure_keycloak_groups(conn, ctx)
+        self._ensure_mailu_app_password(conn, ctx)
+        if not self._sync_mailu(conn, ctx):
+            logger.info(
+                "mailbox not ready after sync",
+                extra={"event": "mailu_mailbox_wait", "request_code": ctx.request_code, "status": "retry"},
+            )
+            return False
 
-                if status not in {"accounts_building", "awaiting_onboarding", "ready"}:
-                    return ProvisionOutcome(ok=False, status=status or "unknown")
+        self._sync_nextcloud_mail(conn, ctx)
+        self._ensure_wger_account(conn, ctx)
+        self._ensure_firefly_account(conn, ctx)
+        self._ensure_vaultwarden_invite(conn, ctx)
+        return True
 
-                self._ensure_task_rows(conn, request_code, required_tasks)
+    def _complete_provisioning(self, conn, ctx: RequestContext) -> ProvisionOutcome:
+        conn.execute(
+            """
+            UPDATE access_requests
+            SET status = 'awaiting_onboarding'
+            WHERE request_code = %s AND status = 'accounts_building'
+            """,
+            (ctx.request_code,),
+        )
+        self._send_welcome_email(ctx.request_code, ctx.username, ctx.contact_email)
+        logger.info(
+            "provisioning complete",
+            extra={
+                "event": "provision_complete",
+                "request_code": ctx.request_code,
+                "username": ctx.username,
+                "status": "awaiting_onboarding",
+            },
+        )
+        try:
+            self._storage.record_event(
+                "provision_complete",
+                {
+                    "request_code": ctx.request_code,
+                    "username": ctx.username,
+                    "status": "awaiting_onboarding",
+                },
+            )
+        except Exception:
+            pass
+        return ProvisionOutcome(ok=True, status="awaiting_onboarding")
 
-                if status == "accounts_building":
-                    now = datetime.now(timezone.utc)
-                    if isinstance(attempted_at, datetime):
-                        if attempted_at.tzinfo is None:
-                            attempted_at = attempted_at.replace(tzinfo=timezone.utc)
-                        age_sec = (now - attempted_at).total_seconds()
-                        if age_sec < settings.provision_retry_cooldown_sec:
-                            return ProvisionOutcome(ok=False, status="accounts_building")
-                    conn.execute(
-                        "UPDATE access_requests SET provision_attempted_at = NOW() WHERE request_code = %s",
-                        (request_code,),
-                    )
-
-                user_id = ""
-                mailu_email = f"{username}@{settings.mailu_domain}"
-
-                # Task: ensure Keycloak user exists
-                start = datetime.now(timezone.utc)
-                try:
-                    user = keycloak_admin.find_user(username)
-                    if not user:
-                        if not isinstance(email_verified_at, datetime):
-                            raise RuntimeError("missing verified email address")
-                        email = contact_email.strip()
-                        if not email:
-                            raise RuntimeError("missing verified email address")
-                        existing_email_user = keycloak_admin.find_user_by_email(email)
-                        if existing_email_user and (existing_email_user.get("username") or "") != username:
-                            raise RuntimeError("email is already associated with an existing Atlas account")
-                        payload = {
-                            "username": username,
-                            "enabled": True,
-                            "email": email,
-                            "emailVerified": True,
-                            "requiredActions": [],
-                            "attributes": {
-                                MAILU_EMAIL_ATTR: [mailu_email],
-                                MAILU_ENABLED_ATTR: ["true"],
-                            },
-                        }
-                        created_id = keycloak_admin.create_user(payload)
-                        user = keycloak_admin.get_user(created_id)
-                    user_id = str((user or {}).get("id") or "")
-                    if not user_id:
-                        raise RuntimeError("user id missing")
-
-                    try:
-                        full = keycloak_admin.get_user(user_id)
-                        attrs = full.get("attributes") or {}
-                        actions = full.get("requiredActions")
-                        if isinstance(actions, list) and "CONFIGURE_TOTP" in actions:
-                            new_actions = [a for a in actions if a != "CONFIGURE_TOTP"]
-                            keycloak_admin.update_user_safe(user_id, {"requiredActions": new_actions})
-                        email_value = full.get("email")
-                        if (
-                            (not isinstance(email_value, str) or not email_value.strip())
-                            and isinstance(email_verified_at, datetime)
-                            and contact_email.strip()
-                        ):
-                            keycloak_admin.update_user_safe(
-                                user_id,
-                                {"email": contact_email.strip(), "emailVerified": True},
-                            )
-                        if isinstance(attrs, dict):
-                            existing = _extract_attr(attrs, MAILU_EMAIL_ATTR)
-                            if existing:
-                                mailu_email = existing
-                            else:
-                                mailu_email = f"{username}@{settings.mailu_domain}"
-                                keycloak_admin.set_user_attribute(username, MAILU_EMAIL_ATTR, mailu_email)
-                            enabled_value = _extract_attr(attrs, MAILU_ENABLED_ATTR)
-                            if enabled_value.lower() not in {"1", "true", "yes", "y", "on"}:
-                                keycloak_admin.set_user_attribute(username, MAILU_ENABLED_ATTR, "true")
-                    except Exception:
-                        mailu_email = f"{username}@{settings.mailu_domain}"
-
-                    self._upsert_task(conn, request_code, "keycloak_user", "ok", None)
-                    self._record_task(request_code, "keycloak_user", "ok", None, start)
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to ensure user")
-                    self._upsert_task(conn, request_code, "keycloak_user", "error", detail)
-                    self._record_task(request_code, "keycloak_user", "error", detail, start)
-
-                if not user_id:
-                    return ProvisionOutcome(ok=False, status="accounts_building")
-
-                # Task: set initial password for Keycloak
-                start = datetime.now(timezone.utc)
-                try:
-                    should_reset = status == "accounts_building" and revealed_at is None
-                    password_value: str | None = None
-
-                    if should_reset:
-                        if isinstance(initial_password, str) and initial_password:
-                            password_value = initial_password
-                        elif initial_password is None:
-                            password_value = random_password(20)
-                            conn.execute(
-                                """
-                                UPDATE access_requests
-                                SET initial_password = %s
-                                WHERE request_code = %s AND initial_password IS NULL
-                                """,
-                                (password_value, request_code),
-                            )
-                            initial_password = password_value
-
-                    if password_value:
-                        keycloak_admin.reset_password(user_id, password_value, temporary=False)
-
-                    if isinstance(initial_password, str) and initial_password:
-                        self._upsert_task(conn, request_code, "keycloak_password", "ok", None)
-                        self._record_task(request_code, "keycloak_password", "ok", None, start)
-                    elif revealed_at is not None:
-                        detail = "initial password already revealed"
-                        self._upsert_task(conn, request_code, "keycloak_password", "ok", detail)
-                        self._record_task(request_code, "keycloak_password", "ok", detail, start)
-                    else:
-                        raise RuntimeError("initial password missing")
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to set password")
-                    self._upsert_task(conn, request_code, "keycloak_password", "error", detail)
-                    self._record_task(request_code, "keycloak_password", "error", detail, start)
-
-                # Task: group membership
-                start = datetime.now(timezone.utc)
-                try:
-                    approved_flags = [flag for flag in approval_flags if flag in settings.allowed_flag_groups]
-                    groups = list(dict.fromkeys(settings.default_user_groups + approved_flags))
-                    for group_name in groups:
-                        gid = keycloak_admin.get_group_id(group_name)
-                        if not gid:
-                            raise RuntimeError(f"group missing: {group_name}")
-                        keycloak_admin.add_user_to_group(user_id, gid)
-                    self._upsert_task(conn, request_code, "keycloak_groups", "ok", None)
-                    self._record_task(request_code, "keycloak_groups", "ok", None, start)
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to add groups")
-                    self._upsert_task(conn, request_code, "keycloak_groups", "error", detail)
-                    self._record_task(request_code, "keycloak_groups", "error", detail, start)
-
-                # Task: ensure mailu app password exists
-                start = datetime.now(timezone.utc)
-                try:
-                    full = keycloak_admin.get_user(user_id)
-                    attrs = full.get("attributes") or {}
-                    existing = _extract_attr(attrs, MAILU_APP_PASSWORD_ATTR)
-                    if not existing:
-                        keycloak_admin.set_user_attribute(username, MAILU_APP_PASSWORD_ATTR, random_password())
-                    self._upsert_task(conn, request_code, "mailu_app_password", "ok", None)
-                    self._record_task(request_code, "mailu_app_password", "ok", None, start)
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to set mail password")
-                    self._upsert_task(conn, request_code, "mailu_app_password", "error", detail)
-                    self._record_task(request_code, "mailu_app_password", "error", detail, start)
-
-                # Task: trigger Mailu sync
-                start = datetime.now(timezone.utc)
-                mailbox_ready = True
-                try:
-                    if not settings.mailu_sync_url:
-                        detail = "sync disabled"
-                        self._upsert_task(conn, request_code, "mailu_sync", "ok", detail)
-                        self._record_task(request_code, "mailu_sync", "ok", detail, start)
-                    else:
-                        mailu.sync(reason="ariadne_access_approve", force=True)
-                        mailbox_ready = mailu.wait_for_mailbox(
-                            mailu_email, settings.mailu_mailbox_wait_timeout_sec
-                        )
-                        if not mailbox_ready:
-                            raise RuntimeError("mailbox not ready")
-                        self._upsert_task(conn, request_code, "mailu_sync", "ok", None)
-                        self._record_task(request_code, "mailu_sync", "ok", None, start)
-                except Exception as exc:
-                    mailbox_ready = False
-                    detail = safe_error_detail(exc, "failed to sync mailu")
-                    self._upsert_task(conn, request_code, "mailu_sync", "error", detail)
-                    self._record_task(request_code, "mailu_sync", "error", detail, start)
-
-                if not mailbox_ready:
-                    logger.info(
-                        "mailbox not ready after sync",
-                        extra={"event": "mailu_mailbox_wait", "request_code": request_code, "status": "retry"},
-                    )
-                    return ProvisionOutcome(ok=False, status="accounts_building")
-
-                # Task: trigger Nextcloud mail sync
-                start = datetime.now(timezone.utc)
-                try:
-                    if not settings.nextcloud_namespace:
-                        detail = "sync disabled"
-                        self._upsert_task(conn, request_code, "nextcloud_mail_sync", "ok", detail)
-                        self._record_task(request_code, "nextcloud_mail_sync", "ok", detail, start)
-                    else:
-                        result = nextcloud.sync_mail(username, wait=True)
-                        if isinstance(result, dict) and result.get("status") == "ok":
-                            self._upsert_task(conn, request_code, "nextcloud_mail_sync", "ok", None)
-                            self._record_task(request_code, "nextcloud_mail_sync", "ok", None, start)
-                        else:
-                            status_val = result.get("status") if isinstance(result, dict) else "error"
-                            detail = str(status_val)
-                            self._upsert_task(conn, request_code, "nextcloud_mail_sync", "error", detail)
-                            self._record_task(request_code, "nextcloud_mail_sync", "error", detail, start)
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to sync nextcloud")
-                    self._upsert_task(conn, request_code, "nextcloud_mail_sync", "error", detail)
-                    self._record_task(request_code, "nextcloud_mail_sync", "error", detail, start)
-
-                # Task: ensure wger account exists
-                start = datetime.now(timezone.utc)
-                try:
-                    full = keycloak_admin.get_user(user_id)
-                    attrs = full.get("attributes") or {}
-                    wger_password = _extract_attr(attrs, WGER_PASSWORD_ATTR)
-                    wger_password_updated_at = _extract_attr(attrs, WGER_PASSWORD_UPDATED_ATTR)
-
-                    if not wger_password:
-                        wger_password = random_password(20)
-                        keycloak_admin.set_user_attribute(username, WGER_PASSWORD_ATTR, wger_password)
-
-                    if not wger_password_updated_at:
-                        result = wger.sync_user(username, mailu_email, wger_password, wait=True)
-                        status_val = result.get("status") if isinstance(result, dict) else "error"
-                        if status_val != "ok":
-                            raise RuntimeError(f"wger sync {status_val}")
-                        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        keycloak_admin.set_user_attribute(username, WGER_PASSWORD_UPDATED_ATTR, now_iso)
-
-                    self._upsert_task(conn, request_code, "wger_account", "ok", None)
-                    self._record_task(request_code, "wger_account", "ok", None, start)
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to provision wger")
-                    self._upsert_task(conn, request_code, "wger_account", "error", detail)
-                    self._record_task(request_code, "wger_account", "error", detail, start)
-
-                # Task: ensure firefly account exists
-                start = datetime.now(timezone.utc)
-                try:
-                    full = keycloak_admin.get_user(user_id)
-                    attrs = full.get("attributes") or {}
-                    firefly_password = _extract_attr(attrs, FIREFLY_PASSWORD_ATTR)
-                    firefly_password_updated_at = _extract_attr(attrs, FIREFLY_PASSWORD_UPDATED_ATTR)
-
-                    if not firefly_password:
-                        firefly_password = random_password(24)
-                        keycloak_admin.set_user_attribute(username, FIREFLY_PASSWORD_ATTR, firefly_password)
-
-                    if not firefly_password_updated_at:
-                        result = firefly.sync_user(mailu_email, firefly_password, wait=True)
-                        status_val = result.get("status") if isinstance(result, dict) else "error"
-                        if status_val != "ok":
-                            raise RuntimeError(f"firefly sync {status_val}")
-                        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        keycloak_admin.set_user_attribute(username, FIREFLY_PASSWORD_UPDATED_ATTR, now_iso)
-
-                    self._upsert_task(conn, request_code, "firefly_account", "ok", None)
-                    self._record_task(request_code, "firefly_account", "ok", None, start)
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to provision firefly")
-                    self._upsert_task(conn, request_code, "firefly_account", "error", detail)
-                    self._record_task(request_code, "firefly_account", "error", detail, start)
-
-                # Task: ensure Vaultwarden account exists (invite flow)
-                start = datetime.now(timezone.utc)
-                try:
-                    if not mailu.wait_for_mailbox(mailu_email, settings.mailu_mailbox_wait_timeout_sec):
-                        try:
-                            mailu.sync(reason="ariadne_vaultwarden_retry", force=True)
-                        except Exception:
-                            pass
-                        if not mailu.wait_for_mailbox(mailu_email, settings.mailu_mailbox_wait_timeout_sec):
-                            raise RuntimeError("mailbox not ready")
-
-                    result = vaultwarden.invite_user(mailu_email)
-                    if result.ok:
-                        self._upsert_task(conn, request_code, "vaultwarden_invite", "ok", result.status)
-                        self._record_task(request_code, "vaultwarden_invite", "ok", result.status, start)
-                    else:
-                        detail = result.detail or result.status
-                        self._upsert_task(conn, request_code, "vaultwarden_invite", "error", detail)
-                        self._record_task(request_code, "vaultwarden_invite", "error", detail, start)
-
-                    try:
-                        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        keycloak_admin.set_user_attribute(username, "vaultwarden_email", mailu_email)
-                        keycloak_admin.set_user_attribute(username, "vaultwarden_status", result.status)
-                        keycloak_admin.set_user_attribute(username, "vaultwarden_synced_at", now_iso)
-                    except Exception:
-                        pass
-                except Exception as exc:
-                    detail = safe_error_detail(exc, "failed to provision vaultwarden")
-                    self._upsert_task(conn, request_code, "vaultwarden_invite", "error", detail)
-                    self._record_task(request_code, "vaultwarden_invite", "error", detail, start)
-
-                if self._all_tasks_ok(conn, request_code, required_tasks):
-                    conn.execute(
-                        """
-                        UPDATE access_requests
-                        SET status = 'awaiting_onboarding'
-                        WHERE request_code = %s AND status = 'accounts_building'
-                        """,
-                        (request_code,),
-                    )
-                    self._send_welcome_email(request_code, username, contact_email)
-                    logger.info(
-                        "provisioning complete",
-                        extra={
-                            "event": "provision_complete",
-                            "request_code": request_code,
-                            "username": username,
-                            "status": "awaiting_onboarding",
-                        },
-                    )
-                    try:
-                        self._storage.record_event(
-                            "provision_complete",
-                            {
-                                "request_code": request_code,
-                                "username": username,
-                                "status": "awaiting_onboarding",
-                            },
-                        )
-                    except Exception:
-                        pass
-                    return ProvisionOutcome(ok=True, status="awaiting_onboarding")
-
-                pending_status = "accounts_building" if status == "accounts_building" else status
-                logger.info(
-                    "provisioning pending",
-                    extra={"event": "provision_pending", "request_code": request_code, "status": pending_status},
-                )
-                try:
-                    self._storage.record_event(
-                        "provision_pending",
-                        {
-                            "request_code": request_code,
-                            "status": pending_status,
-                        },
-                    )
-                except Exception:
-                    pass
-                return ProvisionOutcome(ok=False, status=pending_status)
-            finally:
-                conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
+    def _pending_provisioning(self, ctx: RequestContext, pending_status: str) -> ProvisionOutcome:
+        logger.info(
+            "provisioning pending",
+            extra={
+                "event": "provision_pending",
+                "request_code": ctx.request_code,
+                "status": pending_status,
+            },
+        )
+        try:
+            self._storage.record_event(
+                "provision_pending",
+                {
+                    "request_code": ctx.request_code,
+                    "status": pending_status,
+                },
+            )
+        except Exception:
+            pass
+        return ProvisionOutcome(ok=False, status=pending_status)
 
     def _ensure_task_rows(self, conn, request_code: str, tasks: list[str]) -> None:
         if not tasks:
@@ -592,16 +391,329 @@ class ProvisioningManager:
             pass
         try:
             self._storage.record_task_run(
-                request_code,
-                task,
-                status,
-                detail,
-                started,
-                finished,
-                int(duration_sec * 1000),
+                TaskRunRecord(
+                    request_code=request_code,
+                    task=task,
+                    status=status,
+                    detail=detail,
+                    started_at=started,
+                    finished_at=finished,
+                    duration_ms=int(duration_sec * 1000),
+                )
             )
         except Exception:
             pass
+
+    def _task_ok(
+        self,
+        conn,
+        request_code: str,
+        task: str,
+        detail: str | None,
+        started: datetime,
+    ) -> None:
+        self._upsert_task(conn, request_code, task, "ok", detail)
+        self._record_task(request_code, task, "ok", detail, started)
+
+    def _task_error(
+        self,
+        conn,
+        request_code: str,
+        task: str,
+        detail: str,
+        started: datetime,
+    ) -> None:
+        self._upsert_task(conn, request_code, task, "error", detail)
+        self._record_task(request_code, task, "error", detail, started)
+
+    def _ready_for_retry(self, ctx: RequestContext) -> bool:
+        if ctx.status != "accounts_building":
+            return True
+        attempted_at = ctx.attempted_at
+        if not isinstance(attempted_at, datetime):
+            return True
+        if attempted_at.tzinfo is None:
+            attempted_at = attempted_at.replace(tzinfo=timezone.utc)
+        age_sec = (datetime.now(timezone.utc) - attempted_at).total_seconds()
+        return age_sec >= settings.provision_retry_cooldown_sec
+
+    def _require_verified_email(self, ctx: RequestContext) -> str:
+        if not isinstance(ctx.email_verified_at, datetime):
+            raise RuntimeError("missing verified email address")
+        email = ctx.contact_email.strip()
+        if not email:
+            raise RuntimeError("missing verified email address")
+        return email
+
+    def _ensure_email_unused(self, email: str, username: str) -> None:
+        existing_email_user = keycloak_admin.find_user_by_email(email)
+        if existing_email_user and (existing_email_user.get("username") or "") != username:
+            raise RuntimeError("email is already associated with an existing Atlas account")
+
+    def _new_user_payload(self, username: str, email: str, mailu_email: str) -> dict[str, Any]:
+        return {
+            "username": username,
+            "enabled": True,
+            "email": email,
+            "emailVerified": True,
+            "requiredActions": [],
+            "attributes": {
+                MAILU_EMAIL_ATTR: [mailu_email],
+                MAILU_ENABLED_ATTR: ["true"],
+            },
+        }
+
+    def _create_or_fetch_user(self, ctx: RequestContext) -> dict[str, Any]:
+        user = keycloak_admin.find_user(ctx.username)
+        if user:
+            return user
+        email = self._require_verified_email(ctx)
+        self._ensure_email_unused(email, ctx.username)
+        payload = self._new_user_payload(ctx.username, email, ctx.mailu_email)
+        created_id = keycloak_admin.create_user(payload)
+        return keycloak_admin.get_user(created_id)
+
+    def _fetch_full_user(self, user_id: str, fallback: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return keycloak_admin.get_user(user_id)
+        except Exception:
+            return fallback
+
+    def _strip_totp_action(self, user_id: str, full_user: dict[str, Any]) -> None:
+        actions = full_user.get("requiredActions")
+        if not isinstance(actions, list) or "CONFIGURE_TOTP" not in actions:
+            return
+        new_actions = [action for action in actions if action != "CONFIGURE_TOTP"]
+        keycloak_admin.update_user_safe(user_id, {"requiredActions": new_actions})
+
+    def _ensure_contact_email(self, ctx: RequestContext, full_user: dict[str, Any]) -> None:
+        email_value = full_user.get("email")
+        if isinstance(email_value, str) and email_value.strip():
+            return
+        if isinstance(ctx.email_verified_at, datetime) and ctx.contact_email.strip():
+            keycloak_admin.update_user_safe(
+                ctx.user_id,
+                {"email": ctx.contact_email.strip(), "emailVerified": True},
+            )
+
+    def _ensure_mailu_attrs(self, ctx: RequestContext, full_user: dict[str, Any]) -> None:
+        attrs = full_user.get("attributes") or {}
+        if not isinstance(attrs, dict):
+            return
+        existing = _extract_attr(attrs, MAILU_EMAIL_ATTR)
+        if existing:
+            ctx.mailu_email = existing
+        else:
+            ctx.mailu_email = f"{ctx.username}@{settings.mailu_domain}"
+            keycloak_admin.set_user_attribute(ctx.username, MAILU_EMAIL_ATTR, ctx.mailu_email)
+        enabled_value = _extract_attr(attrs, MAILU_ENABLED_ATTR)
+        if enabled_value.lower() not in {"1", "true", "yes", "y", "on"}:
+            keycloak_admin.set_user_attribute(ctx.username, MAILU_ENABLED_ATTR, "true")
+
+    def _sync_user_profile(self, ctx: RequestContext, user: dict[str, Any]) -> None:
+        try:
+            full_user = self._fetch_full_user(ctx.user_id, user)
+            self._strip_totp_action(ctx.user_id, full_user)
+            self._ensure_contact_email(ctx, full_user)
+            self._ensure_mailu_attrs(ctx, full_user)
+        except Exception:
+            ctx.mailu_email = f"{ctx.username}@{settings.mailu_domain}"
+
+    def _ensure_keycloak_user(self, conn, ctx: RequestContext) -> bool:
+        start = datetime.now(timezone.utc)
+        try:
+            user = self._create_or_fetch_user(ctx)
+            ctx.user_id = str((user or {}).get("id") or "")
+            if not ctx.user_id:
+                raise RuntimeError("user id missing")
+            self._sync_user_profile(ctx, user)
+            self._task_ok(conn, ctx.request_code, "keycloak_user", None, start)
+            return True
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to ensure user")
+            self._task_error(conn, ctx.request_code, "keycloak_user", detail, start)
+            return False
+
+    def _ensure_keycloak_password(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            should_reset = ctx.status == "accounts_building" and ctx.revealed_at is None
+            password_value: str | None = None
+
+            if should_reset:
+                if isinstance(ctx.initial_password, str) and ctx.initial_password:
+                    password_value = ctx.initial_password
+                elif ctx.initial_password is None:
+                    password_value = random_password(20)
+                    conn.execute(
+                        """
+                        UPDATE access_requests
+                        SET initial_password = %s
+                        WHERE request_code = %s AND initial_password IS NULL
+                        """,
+                        (password_value, ctx.request_code),
+                    )
+                    ctx.initial_password = password_value
+
+            if password_value:
+                keycloak_admin.reset_password(ctx.user_id, password_value, temporary=False)
+
+            if isinstance(ctx.initial_password, str) and ctx.initial_password:
+                self._task_ok(conn, ctx.request_code, "keycloak_password", None, start)
+            elif ctx.revealed_at is not None:
+                detail = "initial password already revealed"
+                self._task_ok(conn, ctx.request_code, "keycloak_password", detail, start)
+            else:
+                raise RuntimeError("initial password missing")
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to set password")
+            self._task_error(conn, ctx.request_code, "keycloak_password", detail, start)
+
+    def _ensure_keycloak_groups(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            approved_flags = [flag for flag in ctx.approval_flags if flag in settings.allowed_flag_groups]
+            groups = list(dict.fromkeys(settings.default_user_groups + approved_flags))
+            for group_name in groups:
+                gid = keycloak_admin.get_group_id(group_name)
+                if not gid:
+                    raise RuntimeError(f"group missing: {group_name}")
+                keycloak_admin.add_user_to_group(ctx.user_id, gid)
+            self._task_ok(conn, ctx.request_code, "keycloak_groups", None, start)
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to add groups")
+            self._task_error(conn, ctx.request_code, "keycloak_groups", detail, start)
+
+    def _ensure_mailu_app_password(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            full = keycloak_admin.get_user(ctx.user_id)
+            attrs = full.get("attributes") or {}
+            existing = _extract_attr(attrs, MAILU_APP_PASSWORD_ATTR)
+            if not existing:
+                keycloak_admin.set_user_attribute(ctx.username, MAILU_APP_PASSWORD_ATTR, random_password())
+            self._task_ok(conn, ctx.request_code, "mailu_app_password", None, start)
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to set mail password")
+            self._task_error(conn, ctx.request_code, "mailu_app_password", detail, start)
+
+    def _sync_mailu(self, conn, ctx: RequestContext) -> bool:
+        start = datetime.now(timezone.utc)
+        try:
+            if not mailu.ready():
+                detail = "mailu not configured"
+                self._task_ok(conn, ctx.request_code, "mailu_sync", detail, start)
+                return True
+            mailu.sync(reason="ariadne_access_approve", force=True)
+            mailbox_ready = mailu.wait_for_mailbox(
+                ctx.mailu_email,
+                settings.mailu_mailbox_wait_timeout_sec,
+            )
+            if not mailbox_ready:
+                raise RuntimeError("mailbox not ready")
+            self._task_ok(conn, ctx.request_code, "mailu_sync", None, start)
+            return True
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to sync mailu")
+            self._task_error(conn, ctx.request_code, "mailu_sync", detail, start)
+            return False
+
+    def _sync_nextcloud_mail(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            if not settings.nextcloud_namespace:
+                detail = "sync disabled"
+                self._task_ok(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
+                return
+            result = nextcloud.sync_mail(ctx.username, wait=True)
+            if isinstance(result, dict) and result.get("status") == "ok":
+                self._task_ok(conn, ctx.request_code, "nextcloud_mail_sync", None, start)
+                return
+            status_val = result.get("status") if isinstance(result, dict) else "error"
+            detail = str(status_val)
+            self._task_error(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to sync nextcloud")
+            self._task_error(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
+
+    def _ensure_wger_account(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            full = keycloak_admin.get_user(ctx.user_id)
+            attrs = full.get("attributes") or {}
+            wger_password = _extract_attr(attrs, WGER_PASSWORD_ATTR)
+            wger_password_updated_at = _extract_attr(attrs, WGER_PASSWORD_UPDATED_ATTR)
+
+            if not wger_password:
+                wger_password = random_password(20)
+                keycloak_admin.set_user_attribute(ctx.username, WGER_PASSWORD_ATTR, wger_password)
+
+            if not wger_password_updated_at:
+                result = wger.sync_user(ctx.username, ctx.mailu_email, wger_password, wait=True)
+                status_val = result.get("status") if isinstance(result, dict) else "error"
+                if status_val != "ok":
+                    raise RuntimeError(f"wger sync {status_val}")
+                now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                keycloak_admin.set_user_attribute(ctx.username, WGER_PASSWORD_UPDATED_ATTR, now_iso)
+
+            self._task_ok(conn, ctx.request_code, "wger_account", None, start)
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to provision wger")
+            self._task_error(conn, ctx.request_code, "wger_account", detail, start)
+
+    def _ensure_firefly_account(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            full = keycloak_admin.get_user(ctx.user_id)
+            attrs = full.get("attributes") or {}
+            firefly_password = _extract_attr(attrs, FIREFLY_PASSWORD_ATTR)
+            firefly_password_updated_at = _extract_attr(attrs, FIREFLY_PASSWORD_UPDATED_ATTR)
+
+            if not firefly_password:
+                firefly_password = random_password(24)
+                keycloak_admin.set_user_attribute(ctx.username, FIREFLY_PASSWORD_ATTR, firefly_password)
+
+            if not firefly_password_updated_at:
+                result = firefly.sync_user(ctx.mailu_email, firefly_password, wait=True)
+                status_val = result.get("status") if isinstance(result, dict) else "error"
+                if status_val != "ok":
+                    raise RuntimeError(f"firefly sync {status_val}")
+                now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                keycloak_admin.set_user_attribute(ctx.username, FIREFLY_PASSWORD_UPDATED_ATTR, now_iso)
+
+            self._task_ok(conn, ctx.request_code, "firefly_account", None, start)
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to provision firefly")
+            self._task_error(conn, ctx.request_code, "firefly_account", detail, start)
+
+    def _ensure_vaultwarden_invite(self, conn, ctx: RequestContext) -> None:
+        start = datetime.now(timezone.utc)
+        try:
+            if not mailu.wait_for_mailbox(ctx.mailu_email, settings.mailu_mailbox_wait_timeout_sec):
+                try:
+                    mailu.sync(reason="ariadne_vaultwarden_retry", force=True)
+                except Exception:
+                    pass
+                if not mailu.wait_for_mailbox(ctx.mailu_email, settings.mailu_mailbox_wait_timeout_sec):
+                    raise RuntimeError("mailbox not ready")
+
+            result = vaultwarden.invite_user(ctx.mailu_email)
+            if result.ok:
+                self._task_ok(conn, ctx.request_code, "vaultwarden_invite", result.status, start)
+            else:
+                detail = result.detail or result.status
+                self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)
+
+            try:
+                now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                keycloak_admin.set_user_attribute(ctx.username, "vaultwarden_email", ctx.mailu_email)
+                keycloak_admin.set_user_attribute(ctx.username, "vaultwarden_status", result.status)
+                keycloak_admin.set_user_attribute(ctx.username, "vaultwarden_synced_at", now_iso)
+            except Exception:
+                pass
+        except Exception as exc:
+            detail = safe_error_detail(exc, "failed to provision vaultwarden")
+            self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)
 
     def _send_welcome_email(self, request_code: str, username: str, contact_email: str) -> None:
         if not settings.welcome_email_enabled:

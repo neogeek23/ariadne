@@ -10,6 +10,14 @@ from ..k8s.client import get_secret_value, get_json
 from ..settings import settings
 
 
+HTTP_OK = 200
+HTTP_CREATED = 201
+HTTP_NO_CONTENT = 204
+HTTP_BAD_REQUEST = 400
+HTTP_CONFLICT = 409
+HTTP_TOO_MANY_REQUESTS = 429
+
+
 @dataclass(frozen=True)
 class VaultwardenInvite:
     ok: bool
@@ -25,57 +33,83 @@ class VaultwardenService:
         self._admin_session_base_url: str = ""
         self._rate_limited_until: float = 0.0
 
-    def invite_user(self, email: str) -> VaultwardenInvite:
+    @staticmethod
+    def _normalize_email(email: str) -> str | None:
         email = (email or "").strip()
         if not email or "@" not in email:
-            return VaultwardenInvite(ok=False, status="invalid_email", detail="email invalid")
-        if self._rate_limited_until and time.time() < self._rate_limited_until:
-            return VaultwardenInvite(ok=False, status="rate_limited", detail="vaultwarden rate limited")
+            return None
+        return email
 
+    def _rate_limited(self) -> VaultwardenInvite:
+        return VaultwardenInvite(ok=False, status="rate_limited", detail="vaultwarden rate limited")
+
+    def _candidate_urls(self) -> list[str]:
         base_url = f"http://{settings.vaultwarden_service_host}"
-        fallback_url = ""
+        urls = [base_url]
         try:
             pod_ip = self._find_pod_ip(settings.vaultwarden_namespace, settings.vaultwarden_pod_label)
-            fallback_url = f"http://{pod_ip}:{settings.vaultwarden_pod_port}"
+            urls.append(f"http://{pod_ip}:{settings.vaultwarden_pod_port}")
         except Exception:
-            fallback_url = ""
+            pass
+        return [url for url in urls if url]
+
+    @staticmethod
+    def _already_present(resp: httpx.Response) -> bool:
+        try:
+            body = resp.text or ""
+        except Exception:
+            body = ""
+        lowered = body.lower()
+        return any(
+            marker in lowered
+            for marker in (
+                "already invited",
+                "already exists",
+                "already registered",
+                "user already exists",
+            )
+        )
+
+    def _invite_via(self, base_url: str, email: str) -> VaultwardenInvite | None:
+        if not base_url:
+            return None
+        try:
+            session = self._admin_session(base_url)
+            resp = session.post("/admin/invite", json={"email": email})
+            if resp.status_code == HTTP_TOO_MANY_REQUESTS:
+                self._rate_limited_until = time.time() + float(settings.vaultwarden_admin_rate_limit_backoff_sec)
+                result = self._rate_limited()
+            elif resp.status_code in {HTTP_OK, HTTP_CREATED, HTTP_NO_CONTENT}:
+                result = VaultwardenInvite(ok=True, status="invited", detail="invite created")
+            elif resp.status_code in {HTTP_BAD_REQUEST, HTTP_CONFLICT} and self._already_present(resp):
+                result = VaultwardenInvite(ok=True, status="already_present", detail="user already present")
+            else:
+                result = VaultwardenInvite(ok=False, status="error", detail=f"status {resp.status_code}")
+        except Exception as exc:
+            message = str(exc)
+            if "rate limited" in message.lower():
+                result = self._rate_limited()
+            else:
+                result = VaultwardenInvite(ok=False, status="error", detail=message)
+        return result
+
+    def invite_user(self, email: str) -> VaultwardenInvite:
+        email = self._normalize_email(email)
+        if not email:
+            return VaultwardenInvite(ok=False, status="invalid_email", detail="email invalid")
+        if self._rate_limited_until and time.time() < self._rate_limited_until:
+            return self._rate_limited()
 
         last_error = ""
-        for candidate in [base_url, fallback_url]:
-            if not candidate:
+        for candidate in self._candidate_urls():
+            result = self._invite_via(candidate, email)
+            if not result:
                 continue
-            try:
-                session = self._admin_session(candidate)
-                resp = session.post("/admin/invite", json={"email": email})
-                if resp.status_code == 429:
-                    self._rate_limited_until = time.time() + float(settings.vaultwarden_admin_rate_limit_backoff_sec)
-                    return VaultwardenInvite(ok=False, status="rate_limited", detail="vaultwarden rate limited")
-
-                if resp.status_code in {200, 201, 204}:
-                    return VaultwardenInvite(ok=True, status="invited", detail="invite created")
-
-                body = ""
-                try:
-                    body = resp.text or ""
-                except Exception:
-                    body = ""
-                if resp.status_code in {400, 409} and any(
-                    marker in body.lower()
-                    for marker in (
-                        "already invited",
-                        "already exists",
-                        "already registered",
-                        "user already exists",
-                    )
-                ):
-                    return VaultwardenInvite(ok=True, status="already_present", detail="user already present")
-
-                last_error = f"status {resp.status_code}"
-            except Exception as exc:
-                last_error = str(exc)
-                if "rate limited" in last_error.lower():
-                    return VaultwardenInvite(ok=False, status="rate_limited", detail="vaultwarden rate limited")
-                continue
+            if result.ok:
+                return result
+            if result.status == "rate_limited":
+                return result
+            last_error = result.detail or last_error
 
         return VaultwardenInvite(ok=False, status="error", detail=last_error or "failed to invite")
 
@@ -107,7 +141,7 @@ class VaultwardenService:
                 headers={"User-Agent": "ariadne/1"},
             )
             resp = client.post("/admin", data={"token": token})
-            if resp.status_code == 429:
+            if resp.status_code == HTTP_TOO_MANY_REQUESTS:
                 self._rate_limited_until = now + float(settings.vaultwarden_admin_rate_limit_backoff_sec)
                 raise RuntimeError("vaultwarden rate limited")
             resp.raise_for_status()

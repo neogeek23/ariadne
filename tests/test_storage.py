@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from ariadne.db.storage import Storage
+from ariadne.db.storage import ScheduleState, Storage, TaskRunRecord
 
 
 class DummyDB:
@@ -282,12 +282,33 @@ def test_list_pending_requests() -> None:
 def test_record_task_run_executes() -> None:
     db = DummyDB()
     storage = Storage(db)
-    storage.record_task_run("REQ1", "task", "ok", None, datetime.now(), datetime.now(), 5)
+    storage.record_task_run(
+        TaskRunRecord(
+            request_code="REQ1",
+            task="task",
+            status="ok",
+            detail=None,
+            started_at=datetime.now(),
+            finished_at=datetime.now(),
+            duration_ms=5,
+        )
+    )
     assert db.executed
 
 
 def test_update_schedule_state_executes() -> None:
     db = DummyDB()
     storage = Storage(db)
-    storage.update_schedule_state("task", "* * * * *", None, None, "ok", None, None, None)
+    storage.update_schedule_state(
+        ScheduleState(
+            task_name="task",
+            cron_expr="* * * * *",
+            last_started_at=None,
+            last_finished_at=None,
+            last_status="ok",
+            last_error=None,
+            last_duration_ms=None,
+            next_run_at=None,
+        )
+    )
     assert db.executed

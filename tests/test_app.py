@@ -107,6 +107,22 @@ def test_metrics_endpoint(monkeypatch) -> None:
     assert resp.status_code == 200
 
 
+def test_mailu_event_endpoint(monkeypatch) -> None:
+    ctx = AuthContext(username="", email="", groups=[], claims={})
+    client = _client(monkeypatch, ctx)
+
+    class DummyEvents:
+        def handle_event(self, payload):
+            assert payload == {"wait": False}
+            return 202, {"status": "accepted"}
+
+    monkeypatch.setattr(app_module, "mailu_events", DummyEvents())
+
+    resp = client.post("/events", json={"wait": False})
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "accepted"
+
+
 def test_list_access_requests(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
@@ -378,6 +394,7 @@ def test_rotate_mailu_password(monkeypatch) -> None:
 
     monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
     monkeypatch.setattr(app_module.keycloak_admin, "set_user_attribute", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.mailu, "ready", lambda: True)
     monkeypatch.setattr(app_module.mailu, "sync", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.nextcloud, "sync_mail", lambda *args, **kwargs: {"status": "ok"})
 

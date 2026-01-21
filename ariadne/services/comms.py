@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import base64
-import random
 import time
 import urllib.parse
 from typing import Any
@@ -12,77 +11,18 @@ import psycopg
 
 from ..settings import settings
 from ..utils.logging import get_logger
+from ..utils.name_generator import NameGenerator
 
 
 logger = get_logger(__name__)
 
-
-_ADJ = [
-    "brisk",
-    "calm",
-    "eager",
-    "gentle",
-    "merry",
-    "nifty",
-    "rapid",
-    "sunny",
-    "witty",
-    "zesty",
-    "amber",
-    "bold",
-    "bright",
-    "crisp",
-    "daring",
-    "frosty",
-    "glad",
-    "jolly",
-    "lively",
-    "mellow",
-    "quiet",
-    "ripe",
-    "serene",
-    "spry",
-    "tidy",
-    "vivid",
-    "warm",
-    "wild",
-    "clever",
-    "kind",
-]
-
-_NOUN = [
-    "otter",
-    "falcon",
-    "comet",
-    "ember",
-    "grove",
-    "harbor",
-    "meadow",
-    "raven",
-    "river",
-    "summit",
-    "breeze",
-    "cedar",
-    "cinder",
-    "cove",
-    "delta",
-    "forest",
-    "glade",
-    "lark",
-    "marsh",
-    "peak",
-    "pine",
-    "quartz",
-    "reef",
-    "ridge",
-    "sable",
-    "sage",
-    "shore",
-    "thunder",
-    "vale",
-    "zephyr",
-]
-
+HTTP_OK = 200
+HTTP_CREATED = 201
+HTTP_ACCEPTED = 202
+HTTP_NO_CONTENT = 204
+HTTP_BAD_REQUEST = 400
+HTTP_NOT_FOUND = 404
+HTTP_CONFLICT = 409
 
 @dataclass(frozen=True)
 class CommsSummary:
@@ -91,6 +31,34 @@ class CommsSummary:
     pruned: int
     skipped: int
     detail: str = ""
+
+
+@dataclass(frozen=True)
+class MasGuestResult:
+    renamed: int
+    skipped: int
+    usernames: set[str]
+
+
+@dataclass(frozen=True)
+class SynapseGuestResult:
+    renamed: int
+    pruned: int
+
+
+@dataclass(frozen=True)
+class DisplayNameTarget:
+    room_id: str
+    user_id: str
+    name: str
+    in_room: bool
+
+
+@dataclass(frozen=True)
+class SynapseUserRef:
+    entry: dict[str, Any]
+    user_id: str
+    localpart: str
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -117,18 +85,19 @@ def _needs_rename_display(display: str | None) -> bool:
     return display.isdigit() or display.startswith("guest-")
 
 
-def _random_name(existing: set[str]) -> str | None:
-    for _ in range(30):
-        candidate = f"{random.choice(_ADJ)}-{random.choice(_NOUN)}"
-        if candidate not in existing:
-            existing.add(candidate)
-            return candidate
-    return None
 
 
 class CommsService:
-    def __init__(self, client_factory: type[httpx.Client] = httpx.Client) -> None:
+    def __init__(
+        self,
+        client_factory: type[httpx.Client] = httpx.Client,
+        name_generator: NameGenerator | None = None,
+    ) -> None:
         self._client_factory = client_factory
+        self._name_generator = name_generator or NameGenerator()
+
+    def _pick_guest_name(self, existing: set[str]) -> str | None:
+        return self._name_generator.unique(existing)
 
     def _client(self) -> httpx.Client:
         return self._client_factory(timeout=settings.comms_timeout_sec)
@@ -290,7 +259,7 @@ class CommsService:
                 extra={"event": "comms_guest_prune", "status": "error", "detail": str(exc)},
             )
             return False
-        if resp.status_code in (200, 202, 204, 404):
+        if resp.status_code in (HTTP_OK, HTTP_ACCEPTED, HTTP_NO_CONTENT, HTTP_NOT_FOUND):
             return True
         logger.info(
             "guest prune failed",
@@ -315,7 +284,7 @@ class CommsService:
             f"{settings.comms_synapse_base}/_synapse/admin/v2/users/{urllib.parse.quote(user_id)}",
             headers=_auth(token),
         )
-        if resp.status_code == 404:
+        if resp.status_code == HTTP_NOT_FOUND:
             return None
         resp.raise_for_status()
         return resp.json().get("displayname")
@@ -324,27 +293,24 @@ class CommsService:
         self,
         client: httpx.Client,
         token: str,
-        room_id: str,
-        user_id: str,
-        name: str,
-        in_room: bool,
+        target: DisplayNameTarget,
     ) -> None:
         resp = client.put(
-            f"{settings.comms_synapse_base}/_matrix/client/v3/profile/{urllib.parse.quote(user_id)}/displayname",
+            f"{settings.comms_synapse_base}/_matrix/client/v3/profile/{urllib.parse.quote(target.user_id)}/displayname",
             headers=_auth(token),
-            json={"displayname": name},
+            json={"displayname": target.name},
         )
         resp.raise_for_status()
-        if not in_room:
+        if not target.in_room:
             return
         state_url = (
-            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}"
-            f"/state/m.room.member/{urllib.parse.quote(user_id)}"
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(target.room_id)}"
+            f"/state/m.room.member/{urllib.parse.quote(target.user_id)}"
         )
         client.put(
             state_url,
             headers=_auth(token),
-            json={"membership": "join", "displayname": name},
+            json={"membership": "join", "displayname": target.name},
         )
 
     def _set_displayname_admin(self, client: httpx.Client, token: str, user_id: str, name: str) -> bool:
@@ -353,7 +319,7 @@ class CommsService:
             headers=_auth(token),
             json={"displayname": name},
         )
-        return resp.status_code in (200, 201, 204)
+        return resp.status_code in (HTTP_OK, HTTP_CREATED, HTTP_NO_CONTENT)
 
     def _db_rename_numeric(self, existing: set[str]) -> int:
         if not settings.comms_synapse_db_password:
@@ -379,7 +345,7 @@ class CommsService:
                     for _user_id, full_user_id, display in profile_rows:
                         if display and not _needs_rename_display(display):
                             continue
-                        new_name = _random_name(existing)
+                        new_name = self._pick_guest_name(existing)
                         if not new_name:
                             continue
                         cur.execute(
@@ -406,7 +372,7 @@ class CommsService:
                         if full_user_id in profile_index:
                             continue
                         localpart = full_user_id.split(":", 1)[0].lstrip("@")
-                        new_name = _random_name(existing)
+                        new_name = self._pick_guest_name(existing)
                         if not new_name:
                             continue
                         cur.execute(
@@ -419,86 +385,179 @@ class CommsService:
             conn.close()
         return renamed
 
-    def run_guest_name_randomizer(self, wait: bool = True) -> dict[str, Any]:
+    def _validate_guest_name_settings(self) -> None:
         if not settings.comms_mas_admin_client_id or not settings.comms_mas_admin_client_secret:
             raise RuntimeError("comms mas admin secret missing")
         if not settings.comms_synapse_base:
             raise RuntimeError("comms synapse base missing")
 
-        processed = renamed = pruned = skipped = 0
+    def _room_context(self, client: httpx.Client, token: str) -> tuple[str, set[str], set[str]]:
+        room_id = self._resolve_alias(client, token, settings.comms_room_alias)
+        members, existing = self._room_members(client, token, room_id)
+        return room_id, members, existing
+
+    def _rename_mas_guests(
+        self,
+        client: httpx.Client,
+        admin_token: str,
+        room_id: str,
+        members: set[str],
+        existing: set[str],
+    ) -> MasGuestResult:
+        renamed = 0
+        skipped = 0
+        mas_usernames: set[str] = set()
+        users = self._mas_list_users(client, admin_token)
+        for user in users:
+            attrs = user.get("attributes") or {}
+            username = attrs.get("username") or ""
+            if isinstance(username, str) and username:
+                mas_usernames.add(username)
+            legacy_guest = attrs.get("legacy_guest")
+            if not isinstance(username, str) or not username:
+                skipped += 1
+                continue
+            if not (legacy_guest or _needs_rename_username(username)):
+                skipped += 1
+                continue
+            user_id = user.get("id")
+            if not isinstance(user_id, str) or not user_id:
+                skipped += 1
+                continue
+            full_user = f"@{username}:{settings.comms_server_name}"
+            access_token, session_id = self._mas_personal_session(client, admin_token, user_id)
+            try:
+                display = self._get_displayname(client, access_token, full_user)
+                if display and not _needs_rename_display(display):
+                    skipped += 1
+                    continue
+                new_name = self._pick_guest_name(existing)
+                if not new_name:
+                    skipped += 1
+                    continue
+                self._set_displayname(
+                    client,
+                    access_token,
+                    DisplayNameTarget(
+                        room_id=room_id,
+                        user_id=full_user,
+                        name=new_name,
+                        in_room=full_user in members,
+                    ),
+                )
+                renamed += 1
+            finally:
+                self._mas_revoke_session(client, admin_token, session_id)
+        return MasGuestResult(renamed=renamed, skipped=skipped, usernames=mas_usernames)
+
+    def _synapse_entries(self, client: httpx.Client, token: str) -> list[dict[str, Any]]:
+        try:
+            return self._synapse_list_users(client, token)
+        except Exception as exc:  # noqa: BLE001
+            logger.info(
+                "synapse admin list skipped",
+                extra={"event": "comms_guest_list", "status": "error", "detail": str(exc)},
+            )
+            return []
+
+    def _synapse_user_id(self, entry: dict[str, Any]) -> SynapseUserRef | None:
+        user_id = entry.get("name") or ""
+        if not isinstance(user_id, str) or not user_id.startswith("@"):
+            return None
+        localpart = user_id.split(":", 1)[0].lstrip("@")
+        return SynapseUserRef(entry=entry, user_id=user_id, localpart=localpart)
+
+    def _maybe_prune_synapse_guest(
+        self,
+        client: httpx.Client,
+        token: str,
+        entry: dict[str, Any],
+        user_id: str,
+        now_ms: int,
+    ) -> bool:
+        if not entry.get("is_guest"):
+            return False
+        if not self._should_prune_guest(entry, now_ms):
+            return False
+        return self._prune_guest(client, token, user_id)
+
+    def _needs_synapse_rename(
+        self,
+        client: httpx.Client,
+        token: str,
+        user: SynapseUserRef,
+        mas_usernames: set[str],
+    ) -> bool:
+        if user.localpart in mas_usernames:
+            return False
+        is_guest = user.entry.get("is_guest")
+        if not (is_guest or _needs_rename_username(user.localpart)):
+            return False
+        display = self._get_displayname_admin(client, token, user.user_id)
+        if display and not _needs_rename_display(display):
+            return False
+        return True
+
+    def _rename_synapse_user(
+        self,
+        client: httpx.Client,
+        token: str,
+        existing: set[str],
+        user_id: str,
+    ) -> bool:
+        new_name = self._pick_guest_name(existing)
+        if not new_name:
+            return False
+        return self._set_displayname_admin(client, token, user_id, new_name)
+
+    def _rename_synapse_guests(
+        self,
+        client: httpx.Client,
+        token: str,
+        existing: set[str],
+        mas_usernames: set[str],
+    ) -> SynapseGuestResult:
+        renamed = 0
+        pruned = 0
+        entries = self._synapse_entries(client, token)
+
+        now_ms = int(time.time() * 1000)
+        for entry in entries:
+            user_ref = self._synapse_user_id(entry)
+            if not user_ref:
+                continue
+            if self._maybe_prune_synapse_guest(client, token, user_ref.entry, user_ref.user_id, now_ms):
+                pruned += 1
+                continue
+            if not self._needs_synapse_rename(client, token, user_ref, mas_usernames):
+                continue
+            if self._rename_synapse_user(client, token, existing, user_ref.user_id):
+                renamed += 1
+        return SynapseGuestResult(renamed=renamed, pruned=pruned)
+
+    def run_guest_name_randomizer(self, wait: bool = True) -> dict[str, Any]:
+        self._validate_guest_name_settings()
+
         with self._client() as client:
             admin_token = self._mas_admin_token(client)
             seeder_id = self._mas_user_id(client, admin_token, settings.comms_seeder_user)
             seeder_token, seeder_session = self._mas_personal_session(client, admin_token, seeder_id)
             try:
-                room_id = self._resolve_alias(client, seeder_token, settings.comms_room_alias)
-                members, existing = self._room_members(client, seeder_token, room_id)
-                users = self._mas_list_users(client, admin_token)
-                mas_usernames: set[str] = set()
-                for user in users:
-                    attrs = user.get("attributes") or {}
-                    username = attrs.get("username") or ""
-                    if isinstance(username, str) and username:
-                        mas_usernames.add(username)
-                    legacy_guest = attrs.get("legacy_guest")
-                    if not isinstance(username, str) or not username:
-                        skipped += 1
-                        continue
-                    if not (legacy_guest or _needs_rename_username(username)):
-                        skipped += 1
-                        continue
-                    user_id = f"@{username}:{settings.comms_server_name}"
-                    access_token, session_id = self._mas_personal_session(client, admin_token, user["id"])
-                    try:
-                        display = self._get_displayname(client, access_token, user_id)
-                        if display and not _needs_rename_display(display):
-                            skipped += 1
-                            continue
-                        new_name = _random_name(existing)
-                        if not new_name:
-                            skipped += 1
-                            continue
-                        self._set_displayname(client, access_token, room_id, user_id, new_name, user_id in members)
-                        renamed += 1
-                    finally:
-                        self._mas_revoke_session(client, admin_token, session_id)
-
-                try:
-                    entries = self._synapse_list_users(client, seeder_token)
-                except Exception as exc:  # noqa: BLE001
-                    logger.info(
-                        "synapse admin list skipped",
-                        extra={"event": "comms_guest_list", "status": "error", "detail": str(exc)},
-                    )
-                    entries = []
-
-                now_ms = int(time.time() * 1000)
-                for entry in entries:
-                    user_id = entry.get("name") or ""
-                    if not user_id.startswith("@"):
-                        continue
-                    localpart = user_id.split(":", 1)[0].lstrip("@")
-                    if localpart in mas_usernames:
-                        continue
-                    is_guest = entry.get("is_guest")
-                    if is_guest and self._should_prune_guest(entry, now_ms):
-                        if self._prune_guest(client, seeder_token, user_id):
-                            pruned += 1
-                            continue
-                    if not (is_guest or _needs_rename_username(localpart)):
-                        continue
-                    display = self._get_displayname_admin(client, seeder_token, user_id)
-                    if display and not _needs_rename_display(display):
-                        continue
-                    new_name = _random_name(existing)
-                    if not new_name:
-                        continue
-                    if self._set_displayname_admin(client, seeder_token, user_id, new_name):
-                        renamed += 1
-                renamed += self._db_rename_numeric(existing)
+                room_id, members, existing = self._room_context(client, seeder_token)
+                mas_result = self._rename_mas_guests(client, admin_token, room_id, members, existing)
+                synapse_result = self._rename_synapse_guests(
+                    client,
+                    seeder_token,
+                    existing,
+                    mas_result.usernames,
+                )
+                db_renamed = self._db_rename_numeric(existing)
             finally:
                 self._mas_revoke_session(client, admin_token, seeder_session)
 
+        renamed = mas_result.renamed + synapse_result.renamed + db_renamed
+        pruned = synapse_result.pruned
+        skipped = mas_result.skipped
         processed = renamed + pruned + skipped
         summary = CommsSummary(processed, renamed, pruned, skipped)
         logger.info(
@@ -621,7 +680,7 @@ class CommsService:
                 "password": password,
             },
         )
-        if resp.status_code != 200:
+        if resp.status_code != HTTP_OK:
             raise RuntimeError(f"login failed: {resp.status_code} {resp.text}")
         payload = resp.json()
         token = payload.get("access_token")
@@ -644,7 +703,7 @@ class CommsService:
             f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/state/m.room.pinned_events",
             headers=_auth(token),
         )
-        if resp.status_code == 404:
+        if resp.status_code == HTTP_NOT_FOUND:
             return []
         resp.raise_for_status()
         pinned = resp.json().get("pinned", [])
@@ -655,7 +714,7 @@ class CommsService:
             f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/event/{urllib.parse.quote(event_id)}",
             headers=_auth(token),
         )
-        if resp.status_code == 404:
+        if resp.status_code == HTTP_NOT_FOUND:
             return None
         resp.raise_for_status()
         return resp.json()
@@ -709,7 +768,7 @@ class CommsService:
             f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{urllib.parse.quote(alias)}",
             headers=_auth(token),
         )
-        if resp.status_code in (200, 202, 404):
+        if resp.status_code in (HTTP_OK, HTTP_ACCEPTED, HTTP_NOT_FOUND):
             return
         resp.raise_for_status()
 
@@ -742,7 +801,7 @@ class CommsService:
             headers=_auth(token),
             json={"user_id": user_id},
         )
-        if resp.status_code in (200, 202):
+        if resp.status_code in (HTTP_OK, HTTP_ACCEPTED):
             return
         resp.raise_for_status()
 
@@ -774,11 +833,11 @@ class CommsService:
         user_id = _canon_user(localpart, settings.comms_server_name)
         url = f"{settings.comms_synapse_base}/_synapse/admin/v2/users/{urllib.parse.quote(user_id)}"
         resp = client.get(url, headers=_auth(token))
-        if resp.status_code == 200:
+        if resp.status_code == HTTP_OK:
             return
         payload = {"password": password, "admin": admin, "deactivated": False}
         create = client.put(url, headers=_auth(token), json=payload)
-        if create.status_code not in (200, 201):
+        if create.status_code not in (HTTP_OK, HTTP_CREATED):
             raise RuntimeError(f"create user {user_id} failed: {create.status_code} {create.text}")
 
     def _ensure_room(self, client: httpx.Client, token: str) -> str:
@@ -788,7 +847,7 @@ class CommsService:
             f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{alias_enc}",
             headers=_auth(token),
         )
-        if exists.status_code == 200:
+        if exists.status_code == HTTP_OK:
             room_id = exists.json()["room_id"]
         else:
             create = client.post(
@@ -806,7 +865,7 @@ class CommsService:
                     },
                 },
             )
-            if create.status_code not in (200, 409):
+            if create.status_code not in (HTTP_OK, HTTP_CONFLICT):
                 raise RuntimeError(f"create room failed: {create.status_code} {create.text}")
             exists = client.get(
                 f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{alias_enc}",

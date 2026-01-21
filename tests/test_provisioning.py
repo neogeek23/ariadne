@@ -99,6 +99,12 @@ class DummyAdmin:
         self.groups.append(group_id)
 
 
+def _patch_mailu_ready(monkeypatch, settings, value=None) -> None:
+    if value is None:
+        value = bool(getattr(settings, "mailu_sync_url", ""))
+    monkeypatch.setattr(prov.mailu, "ready", lambda: value)
+
+
 def test_provisioning_filters_flag_groups(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
         mailu_domain="bstein.dev",
@@ -113,6 +119,7 @@ def test_provisioning_filters_flag_groups(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     admin = DummyAdmin()
     monkeypatch.setattr(prov, "keycloak_admin", admin)
@@ -160,6 +167,7 @@ def test_provisioning_creates_user_and_password(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def __init__(self):
@@ -279,6 +287,7 @@ def test_provisioning_cooldown_short_circuit(monkeypatch) -> None:
         provision_poll_interval_sec=1.0,
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov.keycloak_admin, "ready", lambda: True)
 
     row = {
@@ -312,6 +321,7 @@ def test_provisioning_mailu_sync_disabled(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def __init__(self):
@@ -379,6 +389,7 @@ def test_provisioning_sets_missing_email(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def __init__(self):
@@ -437,6 +448,7 @@ def test_provisioning_mailbox_not_ready(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     admin = DummyAdmin()
     monkeypatch.setattr(prov, "keycloak_admin", admin)
@@ -480,6 +492,7 @@ def test_provisioning_sync_errors(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     admin = DummyAdmin()
     monkeypatch.setattr(prov, "keycloak_admin", admin)
@@ -512,6 +525,7 @@ def test_provisioning_sync_errors(monkeypatch) -> None:
 def test_provisioning_run_loop_processes_candidates(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(provision_poll_interval_sec=0.0)
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov.keycloak_admin, "ready", lambda: True)
 
     counts = [{"status": "pending", "count": 2}, {"status": "approved", "count": 1}]
@@ -544,6 +558,7 @@ def test_provisioning_run_loop_processes_candidates(monkeypatch) -> None:
 def test_provisioning_run_loop_waits_for_admin(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(provision_poll_interval_sec=0.0)
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov.keycloak_admin, "ready", lambda: False)
 
     class DB:
@@ -578,6 +593,7 @@ def test_provisioning_missing_verified_email(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def find_user(self, username):
@@ -619,6 +635,7 @@ def test_provisioning_initial_password_missing(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     admin = DummyAdmin()
     monkeypatch.setattr(prov, "keycloak_admin", admin)
@@ -660,6 +677,7 @@ def test_provisioning_group_and_mailu_errors(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def get_group_id(self, group_name: str):
@@ -742,6 +760,7 @@ def test_provisioning_send_welcome_email_variants(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     manager = prov.ProvisioningManager(DummyDB({}), DummyStorage())
     manager._send_welcome_email("REQ", "alice", "alice@example.com")
 
@@ -750,6 +769,7 @@ def test_provisioning_send_welcome_email_variants(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     manager._send_welcome_email("REQ", "alice", "")
 
     class DB(DummyDB):
@@ -862,6 +882,7 @@ def test_provisioning_locked_returns_accounts_building(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     db = DummyDB({"username": "alice"}, locked=False)
     manager = prov.ProvisioningManager(db, DummyStorage())
@@ -883,6 +904,7 @@ def test_provisioning_missing_row_returns_unknown(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     db = DummyDB(None)
     manager = prov.ProvisioningManager(db, DummyStorage())
@@ -904,6 +926,7 @@ def test_provisioning_denied_status_returns_denied(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     row = {
         "username": "alice",
@@ -935,6 +958,7 @@ def test_provisioning_respects_retry_cooldown(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     row = {
         "username": "alice",
@@ -966,6 +990,7 @@ def test_provisioning_updates_existing_user_attrs(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def __init__(self):
@@ -1035,6 +1060,7 @@ def test_provisioning_mailu_sync_failure(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "sync", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")))
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: False)
@@ -1071,6 +1097,7 @@ def test_provisioning_nextcloud_sync_error(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.nextcloud, "sync_mail", lambda *args, **kwargs: {"status": "error"})
@@ -1110,6 +1137,7 @@ def test_provisioning_wger_firefly_errors(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.wger, "sync_user", lambda username, email, password, wait=True: {"status": "error"})
@@ -1148,6 +1176,7 @@ def test_provisioning_start_event_failure(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.wger, "sync_user", lambda *args, **kwargs: {"status": "ok"})
@@ -1189,6 +1218,7 @@ def test_provisioning_missing_verified_email(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def find_user(self, username):
@@ -1225,6 +1255,7 @@ def test_provisioning_email_conflict(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def find_user(self, username):
@@ -1264,6 +1295,7 @@ def test_provisioning_missing_contact_email(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def find_user(self, username):
@@ -1300,6 +1332,7 @@ def test_provisioning_user_id_missing(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def find_user(self, username):
@@ -1336,6 +1369,7 @@ def test_provisioning_initial_password_revealed(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.wger, "sync_user", lambda *args, **kwargs: {"status": "ok"})
@@ -1372,6 +1406,7 @@ def test_provisioning_vaultwarden_attribute_failure(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class Admin(DummyAdmin):
         def set_user_attribute(self, username, key, value):
@@ -1413,6 +1448,7 @@ def test_provisioning_complete_event_failure(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.wger, "sync_user", lambda *args, **kwargs: {"status": "ok"})
@@ -1455,6 +1491,7 @@ def test_provisioning_pending_event_failure(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
     monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
     monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda email, timeout: True)
     monkeypatch.setattr(prov.wger, "sync_user", lambda *args, **kwargs: {"status": "ok"})
@@ -1489,6 +1526,7 @@ def test_send_welcome_email_already_sent(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class DB(DummyDB):
         def fetchone(self, query, params=None):
@@ -1512,6 +1550,7 @@ def test_send_welcome_email_marks_sent(monkeypatch) -> None:
         portal_public_base_url="https://bstein.dev",
     )
     monkeypatch.setattr(prov, "settings", dummy_settings)
+    _patch_mailu_ready(monkeypatch, dummy_settings)
 
     class DB(DummyDB):
         def fetchone(self, query, params=None):

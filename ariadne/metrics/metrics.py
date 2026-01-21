@@ -25,6 +25,11 @@ SCHEDULE_LAST_SUCCESS_TS = Gauge(
     "Last successful schedule run timestamp",
     ["task"],
 )
+SCHEDULE_LAST_ERROR_TS = Gauge(
+    "ariadne_schedule_last_error_timestamp_seconds",
+    "Last failed schedule run timestamp",
+    ["task"],
+)
 SCHEDULE_NEXT_RUN_TS = Gauge(
     "ariadne_schedule_next_run_timestamp_seconds",
     "Next scheduled run timestamp",
@@ -64,6 +69,8 @@ def record_schedule_state(
         SCHEDULE_NEXT_RUN_TS.labels(task=task).set(next_run_ts)
     if ok is not None:
         SCHEDULE_STATUS.labels(task=task).set(1 if ok else 0)
+        if ok is False and last_run_ts:
+            SCHEDULE_LAST_ERROR_TS.labels(task=task).set(last_run_ts)
 
 
 def set_access_request_counts(counts: dict[str, int]) -> None:

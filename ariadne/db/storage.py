@@ -36,6 +36,29 @@ class AccessRequest:
     denial_note: str | None
 
 
+@dataclass(frozen=True)
+class TaskRunRecord:
+    request_code: str | None
+    task: str
+    status: str
+    detail: str | None
+    started_at: datetime
+    finished_at: datetime | None
+    duration_ms: int | None
+
+
+@dataclass(frozen=True)
+class ScheduleState:
+    task_name: str
+    cron_expr: str
+    last_started_at: datetime | None
+    last_finished_at: datetime | None
+    last_status: str | None
+    last_error: str | None
+    last_duration_ms: int | None
+    next_run_at: datetime | None
+
+
 class Storage:
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -189,36 +212,25 @@ class Storage:
             (status, decided_by or None, flags or None, note, status, note, request_code),
         )
 
-    def record_task_run(
-        self,
-        request_code: str | None,
-        task: str,
-        status: str,
-        detail: str | None,
-        started_at: datetime,
-        finished_at: datetime | None,
-        duration_ms: int | None,
-    ) -> None:
+    def record_task_run(self, record: TaskRunRecord) -> None:
         self._db.execute(
             """
             INSERT INTO ariadne_task_runs
               (request_code, task, status, detail, started_at, finished_at, duration_ms)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
-            (request_code, task, status, detail, started_at, finished_at, duration_ms),
+            (
+                record.request_code,
+                record.task,
+                record.status,
+                record.detail,
+                record.started_at,
+                record.finished_at,
+                record.duration_ms,
+            ),
         )
 
-    def update_schedule_state(
-        self,
-        task_name: str,
-        cron_expr: str,
-        last_started_at: datetime | None,
-        last_finished_at: datetime | None,
-        last_status: str | None,
-        last_error: str | None,
-        last_duration_ms: int | None,
-        next_run_at: datetime | None,
-    ) -> None:
+    def update_schedule_state(self, state: ScheduleState) -> None:
         self._db.execute(
             """
             INSERT INTO ariadne_schedule_state
@@ -236,14 +248,14 @@ class Storage:
                 updated_at = NOW()
             """,
             (
-                task_name,
-                cron_expr,
-                last_started_at,
-                last_finished_at,
-                last_status,
-                last_error,
-                last_duration_ms,
-                next_run_at,
+                state.task_name,
+                state.cron_expr,
+                state.last_started_at,
+                state.last_finished_at,
+                state.last_status,
+                state.last_error,
+                state.last_duration_ms,
+                state.next_run_at,
             ),
         )
 

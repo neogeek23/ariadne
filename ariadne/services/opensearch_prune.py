@@ -20,6 +20,8 @@ _UNITS = {
     "tb": 1024**4,
 }
 
+HTTP_NOT_FOUND = 404
+
 
 def parse_size(value: str) -> int:
     if not value:
@@ -49,7 +51,7 @@ def _fetch_indices(client: httpx.Client, pattern: str) -> list[dict[str, Any]]:
     url = f"{settings.opensearch_url}/_cat/indices/{pattern}"
     params = {"format": "json", "h": "index,store.size,creation.date"}
     resp = client.get(url, params=params)
-    if resp.status_code == 404:
+    if resp.status_code == HTTP_NOT_FOUND:
         return []
     resp.raise_for_status()
     payload = resp.json()

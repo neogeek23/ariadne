@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import threading
-from typing import Any
+from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from .auth.keycloak import AuthContext, authenticator
 from .db.database import Database
-from .db.storage import Storage
+from .db.storage import Storage, TaskRunRecord
 from .manager.provisioning import ProvisioningManager
 from .metrics.metrics import record_task_run
 from .scheduler.cron import CronScheduler
@@ -20,6 +21,7 @@ from .services.firefly import firefly
 from .services.keycloak_admin import keycloak_admin
 from .services.keycloak_profile import run_profile_sync
 from .services.mailu import mailu
+from .services.mailu_events import mailu_events
 from .services.nextcloud import nextcloud
 from .services.image_sweeper import image_sweeper
 from .services.opensearch_prune import prune_indices
@@ -36,6 +38,27 @@ from .utils.passwords import random_password
 
 configure_logging(LogConfig(level=settings.log_level))
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class AccountTaskContext:
+    task_name: str
+    username: str
+    started: datetime
+    extra: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class PasswordResetRequest:
+    task_name: str
+    service_label: str
+    username: str
+    mailu_email: str
+    password: str
+    sync_fn: Callable[[], dict[str, Any]]
+    password_attr: str
+    updated_attr: str
+    error_hint: str
 
 db = Database(settings.portal_database_url)
 storage = Storage(db)
@@ -88,6 +111,121 @@ def _require_account_access(ctx: AuthContext) -> None:
     raise HTTPException(status_code=403, detail="forbidden")
 
 
+async def _read_json_payload(request: Request) -> dict[str, Any]:
+    try:
+        payload = await request.json()
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _note_from_payload(payload: dict[str, Any]) -> str | None:
+    note = payload.get("note") if isinstance(payload, dict) else None
+    return str(note).strip() if isinstance(note, str) and note.strip() else None
+
+
+def _flags_from_payload(payload: dict[str, Any]) -> list[str]:
+    flags_raw = payload.get("flags") if isinstance(payload, dict) else None
+    return [flag for flag in flags_raw if isinstance(flag, str)] if isinstance(flags_raw, list) else []
+
+
+def _allowed_flag_groups() -> list[str]:
+    if not keycloak_admin.ready():
+        return settings.allowed_flag_groups
+    try:
+        return keycloak_admin.list_group_names(exclude={"admin"})
+    except Exception:
+        return settings.allowed_flag_groups
+
+
+def _resolve_mailu_email(username: str) -> str:
+    mailu_email = f"{username}@{settings.mailu_domain}"
+    try:
+        user = keycloak_admin.find_user(username) or {}
+        attrs = user.get("attributes") if isinstance(user, dict) else None
+        if isinstance(attrs, dict):
+            raw_mailu = attrs.get("mailu_email")
+            if isinstance(raw_mailu, list) and raw_mailu:
+                return str(raw_mailu[0])
+            if isinstance(raw_mailu, str) and raw_mailu:
+                return raw_mailu
+    except Exception:
+        return mailu_email
+    return mailu_email
+
+
+def _record_account_task(ctx: AccountTaskContext, status: str, error_detail: str) -> None:
+    finished = datetime.now(timezone.utc)
+    duration_sec = (finished - ctx.started).total_seconds()
+    record_task_run(ctx.task_name, status, duration_sec)
+    try:
+        storage.record_task_run(
+            TaskRunRecord(
+                request_code=None,
+                task=ctx.task_name,
+                status=status,
+                detail=error_detail or None,
+                started_at=ctx.started,
+                finished_at=finished,
+                duration_ms=int(duration_sec * 1000),
+            )
+        )
+    except Exception:
+        pass
+    detail = {"username": ctx.username, "status": status, "error": error_detail}
+    if ctx.extra:
+        detail.update(ctx.extra)
+    _record_event(ctx.task_name, detail)
+
+
+def _run_password_reset(request: PasswordResetRequest) -> JSONResponse:
+    started = datetime.now(timezone.utc)
+    task_ctx = AccountTaskContext(
+        task_name=request.task_name,
+        username=request.username,
+        started=started,
+        extra={"mailu_email": request.mailu_email},
+    )
+    status = "ok"
+    error_detail = ""
+    logger.info(
+        f"{request.service_label} password reset requested",
+        extra={"event": request.task_name, "username": request.username},
+    )
+    try:
+        result = request.sync_fn()
+        status_val = result.get("status") if isinstance(result, dict) else "error"
+        if status_val != "ok":
+            raise RuntimeError(f"{request.service_label} sync {status_val}")
+
+        keycloak_admin.set_user_attribute(
+            request.username,
+            request.password_attr,
+            request.password,
+        )
+        keycloak_admin.set_user_attribute(
+            request.username,
+            request.updated_attr,
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+
+        logger.info(
+            f"{request.service_label} password reset completed",
+            extra={"event": request.task_name, "username": request.username},
+        )
+        return JSONResponse({"status": "ok", "password": request.password})
+    except HTTPException as exc:
+        status = "error"
+        error_detail = str(exc.detail)
+        raise
+    except Exception as exc:
+        status = "error"
+        error_detail = safe_error_detail(exc, request.error_hint)
+        raise HTTPException(status_code=502, detail=error_detail)
+    finally:
+        _record_account_task(task_ctx, status, error_detail)
+
+
 @app.on_event("startup")
 def _startup() -> None:
     db.ensure_schema()
@@ -115,7 +253,17 @@ def _startup() -> None:
         settings.keycloak_profile_cron,
         run_profile_sync,
     )
+    scheduler.add_task(
+        "schedule.wger_user_sync",
+        settings.wger_user_sync_cron,
+        lambda: wger.sync_users(),
+    )
     scheduler.add_task("schedule.wger_admin", settings.wger_admin_cron, lambda: wger.ensure_admin(wait=False))
+    scheduler.add_task(
+        "schedule.firefly_user_sync",
+        settings.firefly_user_sync_cron,
+        lambda: firefly.sync_users(),
+    )
     scheduler.add_task(
         "schedule.firefly_cron",
         settings.firefly_cron,
@@ -176,7 +324,9 @@ def _startup() -> None:
             "nextcloud_cron": settings.nextcloud_cron,
             "nextcloud_maintenance_cron": settings.nextcloud_maintenance_cron,
             "vaultwarden_cron": settings.vaultwarden_sync_cron,
+            "wger_user_sync_cron": settings.wger_user_sync_cron,
             "wger_admin_cron": settings.wger_admin_cron,
+            "firefly_user_sync_cron": settings.firefly_user_sync_cron,
             "firefly_cron": settings.firefly_cron,
             "pod_cleaner_cron": settings.pod_cleaner_cron,
             "opensearch_prune_cron": settings.opensearch_prune_cron,
@@ -317,22 +467,10 @@ async def approve_access_request(
 ) -> JSONResponse:
     _require_admin(ctx)
     with task_context("admin.access.approve"):
-        try:
-            payload = await request.json()
-        except Exception:
-            payload = {}
-
-        flags_raw = payload.get("flags") if isinstance(payload, dict) else None
-        flags = [f for f in flags_raw if isinstance(f, str)] if isinstance(flags_raw, list) else []
-        allowed_flags = settings.allowed_flag_groups
-        if keycloak_admin.ready():
-            try:
-                allowed_flags = keycloak_admin.list_group_names(exclude={"admin"})
-            except Exception:
-                allowed_flags = settings.allowed_flag_groups
-        flags = [f for f in flags if f in allowed_flags]
-        note = payload.get("note") if isinstance(payload, dict) else None
-        note = str(note).strip() if isinstance(note, str) else None
+        payload = await _read_json_payload(request)
+        allowed_flags = _allowed_flag_groups()
+        flags = [flag for flag in _flags_from_payload(payload) if flag in allowed_flags]
+        note = _note_from_payload(payload)
 
         decided_by = ctx.username or ""
         try:
@@ -407,12 +545,8 @@ async def deny_access_request(
 ) -> JSONResponse:
     _require_admin(ctx)
     with task_context("admin.access.deny"):
-        try:
-            payload = await request.json()
-        except Exception:
-            payload = {}
-        note = payload.get("note") if isinstance(payload, dict) else None
-        note = str(note).strip() if isinstance(note, str) else None
+        payload = await _read_json_payload(request)
+        note = _note_from_payload(payload)
         decided_by = ctx.username or ""
 
         try:
@@ -480,7 +614,7 @@ def rotate_mailu_password(ctx: AuthContext = Depends(_require_auth)) -> JSONResp
         started = datetime.now(timezone.utc)
         status = "ok"
         error_detail = ""
-        sync_enabled = bool(settings.mailu_sync_url)
+        sync_enabled = mailu.ready()
         sync_ok = False
         sync_error = ""
         nextcloud_sync: dict[str, Any] = {"status": "skipped"}
@@ -538,13 +672,15 @@ def rotate_mailu_password(ctx: AuthContext = Depends(_require_auth)) -> JSONResp
             record_task_run("mailu_rotate", status, duration_sec)
             try:
                 storage.record_task_run(
-                    None,
-                    "mailu_rotate",
-                    status,
-                    error_detail or None,
-                    started,
-                    finished,
-                    int(duration_sec * 1000),
+                    TaskRunRecord(
+                        request_code=None,
+                        task="mailu_rotate",
+                        status=status,
+                        detail=error_detail or None,
+                        started_at=started,
+                        finished_at=finished,
+                        duration_ms=int(duration_sec * 1000),
+                    )
                 )
             except Exception:
                 pass
@@ -572,71 +708,20 @@ def reset_wger_password(ctx: AuthContext = Depends(_require_auth)) -> JSONRespon
         raise HTTPException(status_code=400, detail="missing username")
 
     with task_context("account.wger_reset"):
-        mailu_email = f"{username}@{settings.mailu_domain}"
-        try:
-            user = keycloak_admin.find_user(username) or {}
-            attrs = user.get("attributes") if isinstance(user, dict) else None
-            if isinstance(attrs, dict):
-                raw_mailu = attrs.get("mailu_email")
-                if isinstance(raw_mailu, list) and raw_mailu:
-                    mailu_email = str(raw_mailu[0])
-                elif isinstance(raw_mailu, str) and raw_mailu:
-                    mailu_email = raw_mailu
-        except Exception:
-            pass
-
-        started = datetime.now(timezone.utc)
-        status = "ok"
-        error_detail = ""
-        logger.info("wger password reset requested", extra={"event": "wger_reset", "username": username})
-        try:
-            password = random_password()
-            result = wger.sync_user(username, mailu_email, password, wait=True)
-            status_val = result.get("status") if isinstance(result, dict) else "error"
-            if status_val != "ok":
-                raise RuntimeError(f"wger sync {status_val}")
-
-            keycloak_admin.set_user_attribute(username, "wger_password", password)
-            keycloak_admin.set_user_attribute(
-                username,
-                "wger_password_updated_at",
-                datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            )
-
-            logger.info("wger password reset completed", extra={"event": "wger_reset", "username": username})
-            return JSONResponse({"status": "ok", "password": password})
-        except HTTPException as exc:
-            status = "error"
-            error_detail = str(exc.detail)
-            raise
-        except Exception as exc:
-            status = "error"
-            error_detail = safe_error_detail(exc, "wger sync failed")
-            raise HTTPException(status_code=502, detail=error_detail)
-        finally:
-            finished = datetime.now(timezone.utc)
-            duration_sec = (finished - started).total_seconds()
-            record_task_run("wger_reset", status, duration_sec)
-            try:
-                storage.record_task_run(
-                    None,
-                    "wger_reset",
-                    status,
-                    error_detail or None,
-                    started,
-                    finished,
-                    int(duration_sec * 1000),
-                )
-            except Exception:
-                pass
-            _record_event(
-                "wger_reset",
-                {
-                    "username": username,
-                    "status": status,
-                    "error": error_detail,
-                },
-            )
+        mailu_email = _resolve_mailu_email(username)
+        password = random_password()
+        request = PasswordResetRequest(
+            task_name="wger_reset",
+            service_label="wger",
+            username=username,
+            mailu_email=mailu_email,
+            password=password,
+            sync_fn=lambda: wger.sync_user(username, mailu_email, password, wait=True),
+            password_attr="wger_password",
+            updated_attr="wger_password_updated_at",
+            error_hint="wger sync failed",
+        )
+        return _run_password_reset(request)
 
 
 @app.post("/api/account/firefly/reset")
@@ -650,71 +735,20 @@ def reset_firefly_password(ctx: AuthContext = Depends(_require_auth)) -> JSONRes
         raise HTTPException(status_code=400, detail="missing username")
 
     with task_context("account.firefly_reset"):
-        mailu_email = f"{username}@{settings.mailu_domain}"
-        try:
-            user = keycloak_admin.find_user(username) or {}
-            attrs = user.get("attributes") if isinstance(user, dict) else None
-            if isinstance(attrs, dict):
-                raw_mailu = attrs.get("mailu_email")
-                if isinstance(raw_mailu, list) and raw_mailu:
-                    mailu_email = str(raw_mailu[0])
-                elif isinstance(raw_mailu, str) and raw_mailu:
-                    mailu_email = raw_mailu
-        except Exception:
-            pass
-
-        started = datetime.now(timezone.utc)
-        status = "ok"
-        error_detail = ""
-        logger.info("firefly password reset requested", extra={"event": "firefly_reset", "username": username})
-        try:
-            password = random_password(24)
-            result = firefly.sync_user(mailu_email, password, wait=True)
-            status_val = result.get("status") if isinstance(result, dict) else "error"
-            if status_val != "ok":
-                raise RuntimeError(f"firefly sync {status_val}")
-
-            keycloak_admin.set_user_attribute(username, "firefly_password", password)
-            keycloak_admin.set_user_attribute(
-                username,
-                "firefly_password_updated_at",
-                datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            )
-
-            logger.info("firefly password reset completed", extra={"event": "firefly_reset", "username": username})
-            return JSONResponse({"status": "ok", "password": password})
-        except HTTPException as exc:
-            status = "error"
-            error_detail = str(exc.detail)
-            raise
-        except Exception as exc:
-            status = "error"
-            error_detail = safe_error_detail(exc, "firefly sync failed")
-            raise HTTPException(status_code=502, detail=error_detail)
-        finally:
-            finished = datetime.now(timezone.utc)
-            duration_sec = (finished - started).total_seconds()
-            record_task_run("firefly_reset", status, duration_sec)
-            try:
-                storage.record_task_run(
-                    None,
-                    "firefly_reset",
-                    status,
-                    error_detail or None,
-                    started,
-                    finished,
-                    int(duration_sec * 1000),
-                )
-            except Exception:
-                pass
-            _record_event(
-                "firefly_reset",
-                {
-                    "username": username,
-                    "status": status,
-                    "error": error_detail,
-                },
-            )
+        mailu_email = _resolve_mailu_email(username)
+        password = random_password(24)
+        request = PasswordResetRequest(
+            task_name="firefly_reset",
+            service_label="firefly",
+            username=username,
+            mailu_email=mailu_email,
+            password=password,
+            sync_fn=lambda: firefly.sync_user(mailu_email, password, wait=True),
+            password_attr="firefly_password",
+            updated_attr="firefly_password_updated_at",
+            error_hint="firefly sync failed",
+        )
+        return _run_password_reset(request)
 
 
 @app.post("/api/account/nextcloud/mail/sync")
@@ -770,13 +804,15 @@ async def nextcloud_mail_sync(request: Request, ctx: AuthContext = Depends(_requ
             record_task_run("nextcloud_sync", status, duration_sec)
             try:
                 storage.record_task_run(
-                    None,
-                    "nextcloud_sync",
-                    status,
-                    error_detail or None,
-                    started,
-                    finished,
-                    int(duration_sec * 1000),
+                    TaskRunRecord(
+                        request_code=None,
+                        task="nextcloud_sync",
+                        status=status,
+                        detail=error_detail or None,
+                        started_at=started,
+                        finished_at=finished,
+                        duration_ms=int(duration_sec * 1000),
+                    )
                 )
             except Exception:
                 pass
@@ -789,3 +825,9 @@ async def nextcloud_mail_sync(request: Request, ctx: AuthContext = Depends(_requ
                     "error": error_detail,
                 },
             )
+
+
+@app.post("/events")
+def mailu_event_listener(payload: dict[str, Any] | None = Body(default=None)) -> Response:
+    status_code, response = mailu_events.handle_event(payload)
+    return JSONResponse(response, status_code=status_code)

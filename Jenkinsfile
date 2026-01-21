@@ -99,6 +99,7 @@ spec:
             set -euo pipefail
             python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
             mkdir -p build
+            python -m ruff check ariadne --select C90,PLR
             python -m slipcover \
               --json \
               --out "${COVERAGE_JSON}" \

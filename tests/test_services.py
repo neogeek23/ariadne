@@ -29,24 +29,6 @@ class DummyExecutor:
         )
 
 
-class DummyClient:
-    def __init__(self):
-        self.url = ""
-        self.payload = None
-        self.status_code = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
-    def post(self, url, json=None):
-        self.url = url
-        self.payload = json
-        return types.SimpleNamespace(status_code=self.status_code)
-
-
 class DummyResponse:
     def __init__(self, status_code=200, text=""):
         self.status_code = status_code
@@ -156,6 +138,53 @@ def test_wger_ensure_admin_exec(monkeypatch) -> None:
     assert calls[0]["WGER_ADMIN_USERNAME"] == "admin"
 
 
+def test_wger_sync_users(monkeypatch) -> None:
+    dummy = types.SimpleNamespace(
+        wger_namespace="health",
+        wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
+        mailu_domain="bstein.dev",
+    )
+    monkeypatch.setattr("ariadne.services.wger.settings", dummy)
+
+    calls: list[tuple[str, str, str]] = []
+
+    class DummyAdmin:
+        def ready(self) -> bool:
+            return True
+
+        def iter_users(self, page_size=200, brief=False):
+            return [{"id": "1", "username": "alice", "attributes": {}}]
+
+        def get_user(self, user_id: str):
+            return {"id": user_id, "username": "alice", "attributes": {}}
+
+        def set_user_attribute(self, username: str, key: str, value: str) -> None:
+            calls.append((username, key, value))
+
+    monkeypatch.setattr("ariadne.services.wger.keycloak_admin", DummyAdmin())
+    monkeypatch.setattr(
+        "ariadne.services.wger.mailu.resolve_mailu_email",
+        lambda *_args, **_kwargs: "alice@bstein.dev",
+    )
+    monkeypatch.setattr("ariadne.services.wger.random_password", lambda *_args: "pw")
+
+    def fake_sync_user(self, *_args, **_kwargs):
+        return {"status": "ok", "detail": "ok"}
+
+    monkeypatch.setattr(WgerService, "sync_user", fake_sync_user)
+
+    svc = WgerService()
+    result = svc.sync_users()
+    assert result["status"] == "ok"
+    assert any(key == "wger_password" for _user, key, _value in calls)
+    assert any(key == "wger_password_updated_at" for _user, key, _value in calls)
+
+
 def test_firefly_sync_user_exec(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         firefly_namespace="finance",
@@ -253,64 +282,197 @@ def test_firefly_run_cron(monkeypatch) -> None:
     assert result["status"] == "ok"
 
 
-def test_mailu_sync_includes_force(monkeypatch) -> None:
-    dummy_settings = types.SimpleNamespace(
-        mailu_sync_url="http://mailu",
-        mailu_sync_wait_timeout_sec=10.0,
-        mailu_db_host="localhost",
-        mailu_db_port=5432,
-        mailu_db_name="mailu",
-        mailu_db_user="mailu",
-        mailu_db_password="secret",
-    )
-    client = DummyClient()
-
-    monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
-    monkeypatch.setattr("ariadne.services.mailu.httpx.Client", lambda *args, **kwargs: client)
-
-    svc = MailuService()
-    svc.sync("provision", force=True)
-
-    assert client.url == "http://mailu"
-    assert client.payload["wait"] is True
-    assert client.payload["force"] is True
-
-
-def test_mailu_sync_skips_without_url(monkeypatch) -> None:
-    dummy_settings = types.SimpleNamespace(
-        mailu_sync_url="",
-        mailu_sync_wait_timeout_sec=10.0,
-        mailu_db_host="localhost",
-        mailu_db_port=5432,
-        mailu_db_name="mailu",
-        mailu_db_user="mailu",
-        mailu_db_password="secret",
+def test_firefly_sync_users(monkeypatch) -> None:
+    dummy = types.SimpleNamespace(
+        firefly_namespace="finance",
+        firefly_user_sync_wait_timeout_sec=60.0,
+        firefly_pod_label="app=firefly",
+        firefly_container="firefly",
+        firefly_cron_base_url="http://firefly/cron",
+        firefly_cron_token="token",
+        firefly_cron_timeout_sec=10.0,
         mailu_domain="bstein.dev",
     )
-    monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
-    svc = MailuService()
-    assert svc.sync("provision") is None
+    monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
+
+    calls: list[tuple[str, str, str]] = []
+
+    class DummyAdmin:
+        def ready(self) -> bool:
+            return True
+
+        def iter_users(self, page_size=200, brief=False):
+            return [{"id": "1", "username": "alice", "attributes": {}}]
+
+        def get_user(self, user_id: str):
+            return {"id": user_id, "username": "alice", "attributes": {}}
+
+        def set_user_attribute(self, username: str, key: str, value: str) -> None:
+            calls.append((username, key, value))
+
+    monkeypatch.setattr("ariadne.services.firefly.keycloak_admin", DummyAdmin())
+    monkeypatch.setattr(
+        "ariadne.services.firefly.mailu.resolve_mailu_email",
+        lambda *_args, **_kwargs: "alice@bstein.dev",
+    )
+    monkeypatch.setattr("ariadne.services.firefly.random_password", lambda *_args: "pw")
+
+    def fake_sync_user(self, *_args, **_kwargs):
+        return {"status": "ok", "detail": "ok"}
+
+    monkeypatch.setattr(FireflyService, "sync_user", fake_sync_user)
+
+    svc = FireflyService()
+    result = svc.sync_users()
+    assert result["status"] == "ok"
+    assert any(key == "firefly_password" for _user, key, _value in calls)
+    assert any(key == "firefly_password_updated_at" for _user, key, _value in calls)
 
 
-def test_mailu_sync_raises_on_error(monkeypatch) -> None:
+def test_mailu_sync_updates_attrs(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
-        mailu_sync_url="http://mailu",
-        mailu_sync_wait_timeout_sec=10.0,
+        mailu_domain="bstein.dev",
         mailu_db_host="localhost",
         mailu_db_port=5432,
         mailu_db_name="mailu",
         mailu_db_user="mailu",
         mailu_db_password="secret",
+        mailu_default_quota=20000000000,
+        mailu_system_users=[],
+        mailu_system_password="",
     )
-    client = DummyClient()
-    client.status_code = 500
-
     monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
-    monkeypatch.setattr("ariadne.services.mailu.httpx.Client", lambda *args, **kwargs: client)
+    monkeypatch.setattr("ariadne.services.mailu.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr(
+        "ariadne.services.mailu.keycloak_admin.iter_users",
+        lambda *args, **kwargs: [
+            {
+                "id": "1",
+                "username": "alice",
+                "enabled": True,
+                "email": "alice@example.com",
+                "attributes": {},
+                "firstName": "Alice",
+                "lastName": "Example",
+            }
+        ],
+    )
+
+    updates: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "ariadne.services.mailu.keycloak_admin.update_user_safe",
+        lambda user_id, payload: updates.append((user_id, payload)),
+    )
+
+    mailbox_calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        "ariadne.services.mailu.MailuService._ensure_mailbox",
+        lambda self, _conn, email, password, display: mailbox_calls.append((email, password, display)) or True,
+    )
+
+    class DummyConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr("ariadne.services.mailu.psycopg.connect", lambda *args, **kwargs: DummyConn())
 
     svc = MailuService()
-    with pytest.raises(RuntimeError):
-        svc.sync("provision")
+    summary = svc.sync("provision", force=True)
+
+    assert summary.processed == 1
+    assert summary.updated == 1
+    assert mailbox_calls
+    assert updates
+    assert "mailu_email" in updates[0][1]["attributes"]
+
+
+def test_mailu_sync_skips_disabled(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        mailu_domain="bstein.dev",
+        mailu_db_host="localhost",
+        mailu_db_port=5432,
+        mailu_db_name="mailu",
+        mailu_db_user="mailu",
+        mailu_db_password="secret",
+        mailu_default_quota=20000000000,
+        mailu_system_users=[],
+        mailu_system_password="",
+    )
+    monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.mailu.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr(
+        "ariadne.services.mailu.keycloak_admin.iter_users",
+        lambda *args, **kwargs: [
+            {
+                "id": "1",
+                "username": "alice",
+                "enabled": True,
+                "attributes": {"mailu_enabled": ["false"]},
+            }
+        ],
+    )
+
+    mailbox_calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        "ariadne.services.mailu.MailuService._ensure_mailbox",
+        lambda self, _conn, email, password, display: mailbox_calls.append((email, password, display)) or True,
+    )
+
+    class DummyConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr("ariadne.services.mailu.psycopg.connect", lambda *args, **kwargs: DummyConn())
+
+    svc = MailuService()
+    summary = svc.sync("provision")
+
+    assert summary.skipped == 1
+    assert mailbox_calls == []
+
+
+def test_mailu_sync_system_mailboxes(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        mailu_domain="bstein.dev",
+        mailu_db_host="localhost",
+        mailu_db_port=5432,
+        mailu_db_name="mailu",
+        mailu_db_user="mailu",
+        mailu_db_password="secret",
+        mailu_default_quota=20000000000,
+        mailu_system_users=["no-reply-portal@bstein.dev"],
+        mailu_system_password="systempw",
+    )
+    monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.mailu.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr("ariadne.services.mailu.keycloak_admin.iter_users", lambda *args, **kwargs: [])
+
+    mailbox_calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        "ariadne.services.mailu.MailuService._ensure_mailbox",
+        lambda self, _conn, email, password, display: mailbox_calls.append((email, password, display)) or True,
+    )
+
+    class DummyConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr("ariadne.services.mailu.psycopg.connect", lambda *args, **kwargs: DummyConn())
+
+    svc = MailuService()
+    summary = svc.sync("schedule")
+
+    assert summary.system_mailboxes == 1
+    assert mailbox_calls[0][0] == "no-reply-portal@bstein.dev"
 
 
 def test_vaultwarden_invite_uses_admin_session(monkeypatch) -> None:

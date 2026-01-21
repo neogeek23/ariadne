@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 from croniter import croniter
 
-from ..db.storage import Storage
+from ..db.storage import ScheduleState, Storage, TaskRunRecord
 from ..metrics.metrics import record_schedule_state, record_task_run
 from ..utils.logging import get_logger, task_context
 
@@ -142,23 +142,27 @@ class CronScheduler:
         )
         try:
             self._storage.record_task_run(
-                None,
-                task.name,
-                status,
-                detail_value or None,
-                started,
-                finished,
-                int(duration_sec * 1000),
+                TaskRunRecord(
+                    request_code=None,
+                    task=task.name,
+                    status=status,
+                    detail=detail_value or None,
+                    started_at=started,
+                    finished_at=finished,
+                    duration_ms=int(duration_sec * 1000),
+                )
             )
             self._storage.update_schedule_state(
-                task.name,
-                task.cron_expr,
-                started,
-                finished,
-                status,
-                detail,
-                int(duration_sec * 1000),
-                self._next_run.get(task.name),
+                ScheduleState(
+                    task_name=task.name,
+                    cron_expr=task.cron_expr,
+                    last_started_at=started,
+                    last_finished_at=finished,
+                    last_status=status,
+                    last_error=detail,
+                    last_duration_ms=int(duration_sec * 1000),
+                    next_run_at=self._next_run.get(task.name),
+                )
             )
         except Exception:
             pass

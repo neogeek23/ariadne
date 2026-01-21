@@ -74,6 +74,29 @@ class NextcloudMailSyncSummary:
     detail: str = ""
 
 
+@dataclass
+class MailSyncCounters:
+    processed: int = 0
+    created: int = 0
+    updated: int = 0
+    deleted: int = 0
+    skipped: int = 0
+    failures: int = 0
+
+    def summary(self) -> NextcloudMailSyncSummary:
+        return NextcloudMailSyncSummary(
+            processed=self.processed,
+            created=self.created,
+            updated=self.updated,
+            deleted=self.deleted,
+            skipped=self.skipped,
+            failures=self.failures,
+        )
+
+    def status(self) -> str:
+        return "ok" if self.failures == 0 else "error"
+
+
 class NextcloudService:
     def __init__(self) -> None:
         self._executor = PodExecutor(
@@ -151,6 +174,253 @@ class NextcloudService:
         except Exception:
             return
 
+    def _collect_users(self, username: str | None) -> list[dict[str, Any]]:
+        if username is not None:
+            user = keycloak_admin.find_user(username)
+            return [user] if user else []
+        return list(keycloak_admin.iter_users(page_size=200, brief=False))
+
+    def _normalize_user(self, user: dict[str, Any]) -> tuple[str, str, dict[str, Any]] | None:
+        username_val = user.get("username") if isinstance(user.get("username"), str) else ""
+        username_val = username_val.strip()
+        if not username_val:
+            return None
+        if user.get("enabled") is False:
+            return None
+        if user.get("serviceAccountClientId") or username_val.startswith("service-account-"):
+            return None
+
+        user_id = user.get("id") if isinstance(user.get("id"), str) else ""
+        full_user = user
+        if user_id:
+            try:
+                full_user = keycloak_admin.get_user(user_id)
+            except Exception:
+                full_user = user
+        return username_val, user_id, full_user
+
+    def _list_mail_accounts_safe(
+        self,
+        username: str,
+        counters: MailSyncCounters,
+    ) -> list[tuple[str, str]] | None:
+        try:
+            return self._list_mail_accounts(username)
+        except Exception as exc:
+            counters.failures += 1
+            logger.info(
+                "nextcloud mail export failed",
+                extra={"event": "nextcloud_mail_export", "status": "error", "detail": str(exc)},
+            )
+            return None
+
+    def _select_primary_account(
+        self,
+        mailu_accounts: list[tuple[str, str]],
+        mailu_email: str,
+    ) -> tuple[str, str]:
+        primary_id = ""
+        primary_email = ""
+        for account_id, account_email in mailu_accounts:
+            if not primary_id:
+                primary_id = account_id
+                primary_email = account_email
+            if account_email.lower() == mailu_email.lower():
+                primary_id = account_id
+                primary_email = account_email
+                break
+        return primary_id, primary_email
+
+    def _update_mail_account(
+        self,
+        username: str,
+        primary_id: str,
+        mailu_email: str,
+        app_pw: str,
+    ) -> bool:
+        try:
+            self._occ(
+                [
+                    "mail:account:update",
+                    "-q",
+                    primary_id,
+                    "--name",
+                    username,
+                    "--email",
+                    mailu_email,
+                    "--imap-host",
+                    settings.mailu_host,
+                    "--imap-port",
+                    "993",
+                    "--imap-ssl-mode",
+                    "ssl",
+                    "--imap-user",
+                    mailu_email,
+                    "--imap-password",
+                    app_pw,
+                    "--smtp-host",
+                    settings.mailu_host,
+                    "--smtp-port",
+                    "587",
+                    "--smtp-ssl-mode",
+                    "tls",
+                    "--smtp-user",
+                    mailu_email,
+                    "--smtp-password",
+                    app_pw,
+                    "--auth-method",
+                    "password",
+                ]
+            )
+            return True
+        except Exception:
+            return False
+
+    def _create_mail_account(self, username: str, mailu_email: str, app_pw: str) -> bool:
+        try:
+            self._occ(
+                [
+                    "mail:account:create",
+                    "-q",
+                    username,
+                    username,
+                    mailu_email,
+                    settings.mailu_host,
+                    "993",
+                    "ssl",
+                    mailu_email,
+                    app_pw,
+                    settings.mailu_host,
+                    "587",
+                    "tls",
+                    mailu_email,
+                    app_pw,
+                    "password",
+                ]
+            )
+            return True
+        except Exception:
+            return False
+
+    def _delete_extra_accounts(
+        self,
+        mailu_accounts: list[tuple[str, str]],
+        primary_id: str,
+        counters: MailSyncCounters,
+    ) -> int:
+        deleted = 0
+        for account_id, _account_email in mailu_accounts:
+            if account_id == primary_id:
+                continue
+            try:
+                self._occ(["mail:account:delete", "-q", account_id])
+                deleted += 1
+            except Exception:
+                counters.failures += 1
+        return deleted
+
+    def _mailu_accounts(self, accounts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        return [
+            (account_id, email)
+            for account_id, email in accounts
+            if email.lower().endswith(f"@{settings.mailu_domain.lower()}")
+        ]
+
+    def _summarize_mail_accounts(
+        self,
+        accounts: list[tuple[str, str]],
+        mailu_email: str,
+    ) -> tuple[int, str, list[str]]:
+        mailu_accounts = self._mailu_accounts(accounts)
+        account_count = len(mailu_accounts)
+        primary_email = ""
+        editor_mode_ids: list[str] = []
+        for account_id, account_email in mailu_accounts:
+            editor_mode_ids.append(account_id)
+            if account_email.lower() == mailu_email.lower():
+                primary_email = account_email
+                break
+            if not primary_email:
+                primary_email = account_email
+        return account_count, primary_email, editor_mode_ids
+
+    def _mail_sync_context(
+        self,
+        user: dict[str, Any],
+        counters: MailSyncCounters,
+    ) -> tuple[str, str, str, str] | None:
+        normalized = self._normalize_user(user)
+        if not normalized:
+            counters.skipped += 1
+            return None
+        username, user_id, full_user = normalized
+        attrs = full_user.get("attributes") if isinstance(full_user.get("attributes"), dict) else {}
+        mailu_email = _resolve_mailu_email(username, full_user)
+        app_pw = _extract_attr(attrs, "mailu_app_password")
+        if not mailu_email or not app_pw:
+            counters.skipped += 1
+            return None
+        if mailu_email and not _extract_attr(attrs, "mailu_email"):
+            try:
+                keycloak_admin.set_user_attribute(username, "mailu_email", mailu_email)
+            except Exception:
+                pass
+        return username, user_id, mailu_email, app_pw
+
+    def _sync_mail_accounts(
+        self,
+        username: str,
+        mailu_email: str,
+        app_pw: str,
+        accounts: list[tuple[str, str]],
+        counters: MailSyncCounters,
+    ) -> bool:
+        mailu_accounts = self._mailu_accounts(accounts)
+        if mailu_accounts:
+            primary_id, _primary_email = self._select_primary_account(mailu_accounts, mailu_email)
+            if not self._update_mail_account(username, primary_id, mailu_email, app_pw):
+                counters.failures += 1
+                return False
+            counters.updated += 1
+            counters.deleted += self._delete_extra_accounts(mailu_accounts, primary_id, counters)
+        else:
+            if not self._create_mail_account(username, mailu_email, app_pw):
+                counters.failures += 1
+                return False
+            counters.created += 1
+        return True
+
+    def _apply_mail_metadata(
+        self,
+        user_id: str,
+        mailu_email: str,
+        accounts: list[tuple[str, str]],
+    ) -> None:
+        account_count, primary_email, editor_mode_ids = self._summarize_mail_accounts(accounts, mailu_email)
+        self._set_editor_mode_richtext(editor_mode_ids)
+        if user_id:
+            self._set_user_mail_meta(user_id, primary_email, account_count)
+
+    def _sync_user_mail(self, user: dict[str, Any], counters: MailSyncCounters) -> None:
+        context = self._mail_sync_context(user, counters)
+        if not context:
+            return
+        username, user_id, mailu_email, app_pw = context
+
+        accounts = self._list_mail_accounts_safe(username, counters)
+        if accounts is None:
+            return
+
+        counters.processed += 1
+        if not self._sync_mail_accounts(username, mailu_email, app_pw, accounts, counters):
+            return
+
+        accounts_after = self._list_mail_accounts_safe(username, counters)
+        if accounts_after is None:
+            return
+
+        self._apply_mail_metadata(user_id, mailu_email, accounts_after)
+
     def sync_mail(self, username: str | None = None, wait: bool = True) -> dict[str, Any]:
         if not settings.nextcloud_namespace:
             raise RuntimeError("nextcloud mail sync not configured")
@@ -162,198 +432,31 @@ class NextcloudService:
         if not keycloak_admin.ready():
             return {"status": "error", "detail": "keycloak admin not configured"}
 
-        users: list[dict[str, Any]]
-        if cleaned_username is not None:
-            user = keycloak_admin.find_user(cleaned_username)
-            if not user:
-                return {"status": "ok", "detail": "no matching user"}
-            users = [user]
-        else:
-            users = keycloak_admin.iter_users(page_size=200, brief=False)
+        users = self._collect_users(cleaned_username)
+        if cleaned_username is not None and not users:
+            return {"status": "ok", "detail": "no matching user"}
 
-        processed = created = updated = deleted = skipped = failures = 0
-
+        counters = MailSyncCounters()
         for user in users:
-            username_val = user.get("username") if isinstance(user.get("username"), str) else ""
-            username_val = username_val.strip()
-            if not username_val:
-                skipped += 1
-                continue
-            if user.get("enabled") is False:
-                skipped += 1
-                continue
-            if user.get("serviceAccountClientId") or username_val.startswith("service-account-"):
-                skipped += 1
-                continue
+            self._sync_user_mail(user, counters)
 
-            user_id = user.get("id") if isinstance(user.get("id"), str) else ""
-            full_user = user
-            if user_id:
-                try:
-                    full_user = keycloak_admin.get_user(user_id)
-                except Exception:
-                    full_user = user
-
-            attrs = full_user.get("attributes") if isinstance(full_user.get("attributes"), dict) else {}
-            mailu_email = _resolve_mailu_email(username_val, full_user)
-            app_pw = _extract_attr(attrs, "mailu_app_password")
-            if not mailu_email or not app_pw:
-                skipped += 1
-                continue
-            if mailu_email and not _extract_attr(attrs, "mailu_email"):
-                try:
-                    keycloak_admin.set_user_attribute(username_val, "mailu_email", mailu_email)
-                except Exception:
-                    pass
-
-            try:
-                accounts = self._list_mail_accounts(username_val)
-            except Exception as exc:
-                failures += 1
-                logger.info(
-                    "nextcloud mail export failed",
-                    extra={"event": "nextcloud_mail_export", "status": "error", "detail": str(exc)},
-                )
-                continue
-
-            processed += 1
-            mailu_accounts = [(aid, email) for aid, email in accounts if email.lower().endswith(f"@{settings.mailu_domain.lower()}")]
-
-            primary_id = ""
-            primary_email = ""
-            for account_id, account_email in mailu_accounts:
-                if not primary_id:
-                    primary_id = account_id
-                    primary_email = account_email
-                if account_email.lower() == mailu_email.lower():
-                    primary_id = account_id
-                    primary_email = account_email
-                    break
-
-            if mailu_accounts:
-                try:
-                    self._occ(
-                        [
-                            "mail:account:update",
-                            "-q",
-                            primary_id,
-                            "--name",
-                            username_val,
-                            "--email",
-                            mailu_email,
-                            "--imap-host",
-                            settings.mailu_host,
-                            "--imap-port",
-                            "993",
-                            "--imap-ssl-mode",
-                            "ssl",
-                            "--imap-user",
-                            mailu_email,
-                            "--imap-password",
-                            app_pw,
-                            "--smtp-host",
-                            settings.mailu_host,
-                            "--smtp-port",
-                            "587",
-                            "--smtp-ssl-mode",
-                            "tls",
-                            "--smtp-user",
-                            mailu_email,
-                            "--smtp-password",
-                            app_pw,
-                            "--auth-method",
-                            "password",
-                        ]
-                    )
-                    updated += 1
-                except Exception:
-                    failures += 1
-                    continue
-
-                for account_id, account_email in mailu_accounts:
-                    if account_id == primary_id:
-                        continue
-                    try:
-                        self._occ(["mail:account:delete", "-q", account_id])
-                        deleted += 1
-                    except Exception:
-                        failures += 1
-            else:
-                try:
-                    self._occ(
-                        [
-                            "mail:account:create",
-                            "-q",
-                            username_val,
-                            username_val,
-                            mailu_email,
-                            settings.mailu_host,
-                            "993",
-                            "ssl",
-                            mailu_email,
-                            app_pw,
-                            settings.mailu_host,
-                            "587",
-                            "tls",
-                            mailu_email,
-                            app_pw,
-                            "password",
-                        ]
-                    )
-                    created += 1
-                except Exception:
-                    failures += 1
-                    continue
-
-            try:
-                accounts_after = self._list_mail_accounts(username_val)
-            except Exception:
-                failures += 1
-                continue
-
-            mailu_accounts_after = [
-                (aid, email) for aid, email in accounts_after if email.lower().endswith(f"@{settings.mailu_domain.lower()}")
-            ]
-            account_count = len(mailu_accounts_after)
-            primary_email_after = ""
-            editor_mode_ids = []
-            for account_id, account_email in mailu_accounts_after:
-                editor_mode_ids.append(account_id)
-                if account_email.lower() == mailu_email.lower():
-                    primary_email_after = account_email
-                    break
-                if not primary_email_after:
-                    primary_email_after = account_email
-
-            self._set_editor_mode_richtext(editor_mode_ids)
-            if user_id:
-                self._set_user_mail_meta(user_id, primary_email_after, account_count)
-
-        summary = NextcloudMailSyncSummary(
-            processed=processed,
-            created=created,
-            updated=updated,
-            deleted=deleted,
-            skipped=skipped,
-            failures=failures,
-        )
+        summary = counters.summary()
 
         logger.info(
             "nextcloud mail sync finished",
             extra={
                 "event": "nextcloud_mail_sync",
-                "status": "ok" if failures == 0 else "error",
-                "processed_count": processed,
-                "created_count": created,
-                "updated_count": updated,
-                "deleted_count": deleted,
-                "skipped_count": skipped,
-                "failures_count": failures,
+                "status": counters.status(),
+                "processed_count": counters.processed,
+                "created_count": counters.created,
+                "updated_count": counters.updated,
+                "deleted_count": counters.deleted,
+                "skipped_count": counters.skipped,
+                "failures_count": counters.failures,
             },
         )
 
-        status = "ok" if failures == 0 else "error"
-        return {"status": status, "summary": summary}
+        return {"status": counters.status(), "summary": summary}
 
     def _run_shell(self, script: str, check: bool = True) -> None:
         self._executor.exec(

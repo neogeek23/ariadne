@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 import textwrap
 
@@ -8,6 +10,17 @@ import httpx
 from ..k8s.exec import ExecError, PodExecutor
 from ..k8s.pods import PodSelectionError
 from ..settings import settings
+from ..utils.logging import get_logger
+from ..utils.passwords import random_password
+from .keycloak_admin import keycloak_admin
+from .mailu import mailu
+
+
+HTTP_OK = 200
+FIREFLY_PASSWORD_ATTR = "firefly_password"
+FIREFLY_PASSWORD_UPDATED_ATTR = "firefly_password_updated_at"
+
+logger = get_logger(__name__)
 
 
 _FIREFLY_SYNC_SCRIPT = textwrap.dedent(
@@ -133,6 +146,208 @@ def _firefly_exec_command() -> str:
     return f"php <<'PHP'\n{_FIREFLY_SYNC_SCRIPT}\nPHP"
 
 
+@dataclass(frozen=True)
+class FireflySyncSummary:
+    processed: int
+    synced: int
+    skipped: int
+    failures: int
+    detail: str = ""
+
+
+@dataclass
+class FireflySyncCounters:
+    processed: int = 0
+    synced: int = 0
+    skipped: int = 0
+    failures: int = 0
+
+    def status(self) -> str:
+        return "ok" if self.failures == 0 else "error"
+
+    def summary(self, detail: str = "") -> FireflySyncSummary:
+        return FireflySyncSummary(
+            processed=self.processed,
+            synced=self.synced,
+            skipped=self.skipped,
+            failures=self.failures,
+            detail=detail,
+        )
+
+
+@dataclass(frozen=True)
+class UserSyncOutcome:
+    status: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class UserIdentity:
+    username: str
+    user_id: str
+
+
+@dataclass(frozen=True)
+class FireflySyncInput:
+    username: str
+    mailu_email: str
+    password: str
+    password_generated: bool
+    updated_at: str
+
+
+def _extract_attr(attrs: Any, key: str) -> str:
+    if not isinstance(attrs, dict):
+        return ""
+    raw = attrs.get(key)
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+        return ""
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return ""
+
+
+def _should_skip_user(user: dict[str, Any], username: str) -> bool:
+    if not username or user.get("enabled") is False:
+        return True
+    if user.get("serviceAccountClientId") or username.startswith("service-account-"):
+        return True
+    return False
+
+
+def _load_attrs(user_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
+    attrs = user.get("attributes")
+    if isinstance(attrs, dict):
+        return attrs
+    try:
+        full = keycloak_admin.get_user(user_id)
+    except Exception:
+        return None
+    attrs = full.get("attributes") if isinstance(full, dict) else {}
+    return attrs if isinstance(attrs, dict) else {}
+
+
+def _ensure_mailu_email(username: str, attrs: dict[str, Any], fallback_email: str) -> str | None:
+    mailu_email = mailu.resolve_mailu_email(username, attrs, fallback_email)
+    if not mailu_email:
+        return None
+    if _extract_attr(attrs, "mailu_email"):
+        return mailu_email
+    try:
+        keycloak_admin.set_user_attribute(username, "mailu_email", mailu_email)
+    except Exception:
+        return None
+    return mailu_email
+
+
+def _ensure_firefly_password(username: str, attrs: dict[str, Any]) -> tuple[str | None, bool]:
+    password = _extract_attr(attrs, FIREFLY_PASSWORD_ATTR)
+    if password:
+        return password, False
+    password = random_password(24)
+    try:
+        keycloak_admin.set_user_attribute(username, FIREFLY_PASSWORD_ATTR, password)
+    except Exception:
+        return None, False
+    return password, True
+
+
+def _set_firefly_updated_at(username: str) -> bool:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        keycloak_admin.set_user_attribute(username, FIREFLY_PASSWORD_UPDATED_ATTR, now_iso)
+    except Exception:
+        return False
+    return True
+
+
+def _normalize_user(user: dict[str, Any]) -> tuple[UserSyncOutcome | None, UserIdentity | None]:
+    username = user.get("username") if isinstance(user.get("username"), str) else ""
+    if _should_skip_user(user, username):
+        return UserSyncOutcome("skipped"), None
+    user_id = user.get("id") if isinstance(user.get("id"), str) else ""
+    if not user_id:
+        return UserSyncOutcome("failed", "missing user id"), None
+    return None, UserIdentity(username, user_id)
+
+
+def _load_attrs_or_outcome(
+    identity: UserIdentity,
+    user: dict[str, Any],
+) -> tuple[dict[str, Any] | None, UserSyncOutcome | None]:
+    attrs = _load_attrs(identity.user_id, user)
+    if attrs is None:
+        return None, UserSyncOutcome("failed", "missing attributes")
+    return attrs, None
+
+
+def _mailu_email_or_outcome(
+    identity: UserIdentity,
+    attrs: dict[str, Any],
+    user: dict[str, Any],
+) -> tuple[str | None, UserSyncOutcome | None]:
+    mailu_email = _ensure_mailu_email(
+        identity.username,
+        attrs,
+        user.get("email") if isinstance(user.get("email"), str) else "",
+    )
+    if not mailu_email:
+        return None, UserSyncOutcome("failed", "missing mailu email")
+    return mailu_email, None
+
+
+def _firefly_password_or_outcome(
+    identity: UserIdentity,
+    attrs: dict[str, Any],
+) -> tuple[str | None, bool, UserSyncOutcome | None]:
+    password, generated = _ensure_firefly_password(identity.username, attrs)
+    if not password:
+        return None, generated, UserSyncOutcome("failed", "missing firefly password")
+    return password, generated, None
+
+
+def _should_skip_sync(password_generated: bool, updated_at: str) -> bool:
+    return not password_generated and bool(updated_at)
+
+
+def _build_sync_input(user: dict[str, Any]) -> FireflySyncInput | UserSyncOutcome:
+    outcome, identity = _normalize_user(user)
+    attrs = None
+    mailu_email = None
+    password = None
+    password_generated = False
+
+    if outcome is None and identity is not None:
+        attrs, outcome = _load_attrs_or_outcome(identity, user)
+        if outcome is None and attrs is not None:
+            mailu_email, outcome = _mailu_email_or_outcome(identity, attrs, user)
+            if outcome is None and mailu_email:
+                password, password_generated, outcome = _firefly_password_or_outcome(identity, attrs)
+
+    if outcome:
+        return outcome
+    if identity is None:
+        return UserSyncOutcome("failed", "missing identity")
+    if attrs is None:
+        return UserSyncOutcome("failed", "missing attributes")
+    if not mailu_email:
+        return UserSyncOutcome("failed", "missing mailu email")
+    if not password:
+        return UserSyncOutcome("failed", "missing firefly password")
+
+    updated_at = _extract_attr(attrs, FIREFLY_PASSWORD_UPDATED_ATTR)
+    return FireflySyncInput(
+        username=identity.username,
+        mailu_email=mailu_email,
+        password=password,
+        password_generated=password_generated,
+        updated_at=updated_at,
+    )
+
+
 class FireflyService:
     def __init__(self) -> None:
         self._executor = PodExecutor(
@@ -175,11 +390,59 @@ class FireflyService:
         try:
             with httpx.Client(timeout=settings.firefly_cron_timeout_sec) as client:
                 resp = client.get(url)
-                if resp.status_code != 200:
+                if resp.status_code != HTTP_OK:
                     return {"status": "error", "detail": f"status={resp.status_code}"}
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
         return {"status": "ok", "detail": "cron triggered"}
+
+    def _sync_user_entry(self, user: dict[str, Any]) -> UserSyncOutcome:
+        prepared = _build_sync_input(user)
+        if isinstance(prepared, UserSyncOutcome):
+            return prepared
+        if _should_skip_sync(prepared.password_generated, prepared.updated_at):
+            return UserSyncOutcome("skipped")
+
+        result = self.sync_user(prepared.mailu_email, prepared.password, wait=True)
+        result_status = result.get("status") if isinstance(result, dict) else "error"
+        if result_status != "ok":
+            return UserSyncOutcome("failed", f"sync {result_status}")
+        if not _set_firefly_updated_at(prepared.username):
+            return UserSyncOutcome("failed", "failed to set updated_at")
+
+        return UserSyncOutcome("synced")
+
+    def sync_users(self) -> dict[str, Any]:
+        if not keycloak_admin.ready():
+            return {"status": "error", "detail": "keycloak admin not configured"}
+        if not settings.firefly_namespace:
+            raise RuntimeError("firefly sync not configured")
+
+        counters = FireflySyncCounters()
+        users = keycloak_admin.iter_users(page_size=200, brief=False)
+        for user in users:
+            outcome = self._sync_user_entry(user)
+            if outcome.status == "synced":
+                counters.processed += 1
+                counters.synced += 1
+            elif outcome.status == "skipped":
+                counters.skipped += 1
+            else:
+                counters.failures += 1
+
+        summary = counters.summary()
+        logger.info(
+            "firefly user sync finished",
+            extra={
+                "event": "firefly_user_sync",
+                "status": counters.status(),
+                "processed": summary.processed,
+                "synced": summary.synced,
+                "skipped": summary.skipped,
+                "failures": summary.failures,
+            },
+        )
+        return {"status": counters.status(), "summary": summary}
 
 
 firefly = FireflyService()

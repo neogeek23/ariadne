@@ -380,6 +380,98 @@ class VaultService:
         resp = client.request("POST", f"/v1/auth/kubernetes/role/{role['role']}", json=payload)
         resp.raise_for_status()
 
+    def _vault_ready(self) -> VaultResult | None:
+        try:
+            status = self._health(VaultClient(settings.vault_addr))
+        except Exception as exc:  # noqa: BLE001
+            return VaultResult("error", str(exc))
+
+        if not status.get("initialized"):
+            return VaultResult("skip", "vault not initialized")
+        if status.get("sealed"):
+            return VaultResult("skip", "vault sealed")
+        return None
+
+    def _validate_oidc_settings(self) -> str | None:
+        if not settings.vault_oidc_discovery_url:
+            return "oidc discovery url missing"
+        if not settings.vault_oidc_client_id or not settings.vault_oidc_client_secret:
+            return "oidc client credentials missing"
+        return None
+
+    def _configure_oidc(self, client: VaultClient) -> None:
+        resp = client.request(
+            "POST",
+            "/v1/auth/oidc/config",
+            json={
+                "oidc_discovery_url": settings.vault_oidc_discovery_url,
+                "oidc_client_id": settings.vault_oidc_client_id,
+                "oidc_client_secret": settings.vault_oidc_client_secret,
+                "default_role": settings.vault_oidc_default_role or "admin",
+            },
+        )
+        resp.raise_for_status()
+
+    def _tune_oidc_listing(self, client: VaultClient) -> None:
+        try:
+            client.request(
+                "POST",
+                "/v1/sys/auth/oidc/tune",
+                json={"listing_visibility": "unauth"},
+            )
+        except Exception:
+            pass
+
+    def _oidc_context(self) -> dict[str, Any]:
+        scopes = settings.vault_oidc_scopes or "openid profile email groups"
+        scope_parts = [part for part in scopes.replace(" ", ",").split(",") if part]
+        scopes_csv = ",".join(dict.fromkeys(scope_parts))
+        return {
+            "scopes_csv": scopes_csv,
+            "redirect_uris": _split_csv(settings.vault_oidc_redirect_uris),
+            "bound_audiences": settings.vault_oidc_bound_audiences or settings.vault_oidc_client_id,
+            "bound_claims_type": settings.vault_oidc_bound_claims_type or "string",
+            "user_claim": settings.vault_oidc_user_claim or "preferred_username",
+            "groups_claim": settings.vault_oidc_groups_claim or "groups",
+        }
+
+    def _oidc_roles(self) -> list[tuple[str, str, str]]:
+        admin_group = settings.vault_oidc_admin_group or "admin"
+        admin_policies = settings.vault_oidc_admin_policies or "default,vault-admin"
+        dev_group = settings.vault_oidc_dev_group or "dev"
+        dev_policies = settings.vault_oidc_dev_policies or "default,dev-kv"
+        user_group = settings.vault_oidc_user_group or dev_group
+        user_policies = (
+            settings.vault_oidc_user_policies
+            or settings.vault_oidc_token_policies
+            or dev_policies
+        )
+        return [
+            ("admin", admin_group, admin_policies),
+            ("dev", dev_group, dev_policies),
+            ("user", user_group, user_policies),
+        ]
+
+    def _oidc_role_payload(
+        self,
+        context: dict[str, Any],
+        groups: str,
+        policies: str,
+    ) -> dict[str, Any] | None:
+        group_list = _split_csv(groups)
+        if not group_list or not policies:
+            return None
+        return {
+            "user_claim": context["user_claim"],
+            "oidc_scopes": context["scopes_csv"],
+            "token_policies": policies,
+            "bound_audiences": context["bound_audiences"],
+            "bound_claims": {context["groups_claim"]: group_list},
+            "bound_claims_type": context["bound_claims_type"],
+            "groups_claim": context["groups_claim"],
+            "allowed_redirect_uris": context["redirect_uris"],
+        }
+
     def sync_k8s_auth(self, wait: bool = True) -> dict[str, Any]:
         try:
             status = self._health(VaultClient(settings.vault_addr))
@@ -433,81 +525,24 @@ class VaultService:
         return VaultResult("ok", "k8s auth configured").__dict__
 
     def sync_oidc(self, wait: bool = True) -> dict[str, Any]:
-        try:
-            status = self._health(VaultClient(settings.vault_addr))
-        except Exception as exc:  # noqa: BLE001
-            return VaultResult("error", str(exc)).__dict__
+        status = self._vault_ready()
+        if status:
+            return status.__dict__
 
-        if not status.get("initialized"):
-            return VaultResult("skip", "vault not initialized").__dict__
-        if status.get("sealed"):
-            return VaultResult("skip", "vault sealed").__dict__
-
-        if not settings.vault_oidc_discovery_url:
-            return VaultResult("error", "oidc discovery url missing").__dict__
-        if not settings.vault_oidc_client_id or not settings.vault_oidc_client_secret:
-            return VaultResult("error", "oidc client credentials missing").__dict__
+        settings_error = self._validate_oidc_settings()
+        if settings_error:
+            return VaultResult("error", settings_error).__dict__
 
         client = self._client()
         self._ensure_auth_enabled(client, "oidc", "oidc")
+        self._configure_oidc(client)
+        self._tune_oidc_listing(client)
 
-        resp = client.request(
-            "POST",
-            "/v1/auth/oidc/config",
-            json={
-                "oidc_discovery_url": settings.vault_oidc_discovery_url,
-                "oidc_client_id": settings.vault_oidc_client_id,
-                "oidc_client_secret": settings.vault_oidc_client_secret,
-                "default_role": settings.vault_oidc_default_role or "admin",
-            },
-        )
-        resp.raise_for_status()
-
-        try:
-            client.request(
-                "POST",
-                "/v1/sys/auth/oidc/tune",
-                json={"listing_visibility": "unauth"},
-            )
-        except Exception:
-            pass
-
-        scopes = settings.vault_oidc_scopes or "openid profile email groups"
-        scope_parts = [part for part in scopes.replace(" ", ",").split(",") if part]
-        scopes_csv = ",".join(dict.fromkeys(scope_parts))
-        redirect_uris = _split_csv(settings.vault_oidc_redirect_uris)
-        bound_audiences = settings.vault_oidc_bound_audiences or settings.vault_oidc_client_id
-        bound_claims_type = settings.vault_oidc_bound_claims_type or "string"
-
-        admin_group = settings.vault_oidc_admin_group or "admin"
-        admin_policies = settings.vault_oidc_admin_policies or "default,vault-admin"
-        dev_group = settings.vault_oidc_dev_group or "dev"
-        dev_policies = settings.vault_oidc_dev_policies or "default,dev-kv"
-        user_group = settings.vault_oidc_user_group or dev_group
-        user_policies = (
-            settings.vault_oidc_user_policies
-            or settings.vault_oidc_token_policies
-            or dev_policies
-        )
-
-        for role_name, groups, policies in (
-            ("admin", admin_group, admin_policies),
-            ("dev", dev_group, dev_policies),
-            ("user", user_group, user_policies),
-        ):
-            group_list = _split_csv(groups)
-            if not group_list or not policies:
+        context = self._oidc_context()
+        for role_name, groups, policies in self._oidc_roles():
+            payload = self._oidc_role_payload(context, groups, policies)
+            if not payload:
                 continue
-            payload = {
-                "user_claim": settings.vault_oidc_user_claim or "preferred_username",
-                "oidc_scopes": scopes_csv,
-                "token_policies": policies,
-                "bound_audiences": bound_audiences,
-                "bound_claims": {settings.vault_oidc_groups_claim or "groups": group_list},
-                "bound_claims_type": bound_claims_type,
-                "groups_claim": settings.vault_oidc_groups_claim or "groups",
-                "allowed_redirect_uris": redirect_uris,
-            }
             resp = client.request(
                 "POST",
                 f"/v1/auth/oidc/role/{role_name}",

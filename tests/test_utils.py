@@ -35,6 +35,13 @@ def test_mailu_resolve_email_default() -> None:
     assert MailuService.resolve_mailu_email("alice", {}) == "alice@bstein.dev"
 
 
+def test_mailu_resolve_email_fallback() -> None:
+    assert (
+        MailuService.resolve_mailu_email("alice", {}, "alice@bstein.dev")
+        == "alice@bstein.dev"
+    )
+
+
 def test_safe_error_detail_runtime() -> None:
     assert safe_error_detail(RuntimeError("boom"), "fallback") == "boom"
 

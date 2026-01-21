@@ -27,30 +27,33 @@ class KeycloakOIDC:
         self._jwks_fetched_at: float = 0.0
         self._jwks_ttl_sec = 300.0
 
-    def verify(self, token: str) -> dict[str, Any]:
-        if not token:
-            raise ValueError("missing token")
+    def _get_kid(self, token: str) -> str:
         header = jwt.get_unverified_header(token)
         kid = header.get("kid")
         if not isinstance(kid, str):
             raise ValueError("token missing kid")
-        jwks = self._get_jwks()
-        key = None
+        return kid
+
+    def _find_key(self, jwks: dict[str, Any], kid: str) -> dict[str, Any] | None:
         for candidate in jwks.get("keys", []) if isinstance(jwks, dict) else []:
             if isinstance(candidate, dict) and candidate.get("kid") == kid:
-                key = candidate
-                break
-        if not key:
-            self._jwks = None
-            jwks = self._get_jwks(force=True)
-            for candidate in jwks.get("keys", []) if isinstance(jwks, dict) else []:
-                if isinstance(candidate, dict) and candidate.get("kid") == kid:
-                    key = candidate
-                    break
+                return candidate
+        return None
+
+    def _resolve_key(self, kid: str) -> dict[str, Any]:
+        jwks = self._get_jwks()
+        key = self._find_key(jwks, kid)
+        if key:
+            return key
+        self._jwks = None
+        jwks = self._get_jwks(force=True)
+        key = self._find_key(jwks, kid)
         if not key:
             raise ValueError("token kid not found")
+        return key
 
-        claims = jwt.decode(
+    def _decode_claims(self, token: str, key: dict[str, Any]) -> dict[str, Any]:
+        return jwt.decode(
             token,
             key=jwt.algorithms.RSAAlgorithm.from_jwk(key),
             algorithms=["RS256"],
@@ -58,16 +61,24 @@ class KeycloakOIDC:
             issuer=self._issuer,
         )
 
+    def _validate_audience(self, claims: dict[str, Any]) -> None:
         azp = claims.get("azp")
         aud = claims.get("aud")
         aud_list: list[str] = []
         if isinstance(aud, str):
             aud_list = [aud]
         elif isinstance(aud, list):
-            aud_list = [a for a in aud if isinstance(a, str)]
+            aud_list = [item for item in aud if isinstance(item, str)]
         if azp != self._client_id and self._client_id not in aud_list:
             raise ValueError("token not issued for expected client")
 
+    def verify(self, token: str) -> dict[str, Any]:
+        if not token:
+            raise ValueError("missing token")
+        kid = self._get_kid(token)
+        key = self._resolve_key(kid)
+        claims = self._decode_claims(token, key)
+        self._validate_audience(claims)
         return claims
 
     def _get_jwks(self, force: bool = False) -> dict[str, Any]:

@@ -49,7 +49,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        task_name = getattr(record, "taskName", None)
+        task_name = getattr(record, "taskName", None) or getattr(record, "task", None)
         if task_name:
             payload["taskName"] = task_name
 
