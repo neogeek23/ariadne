@@ -39,6 +39,10 @@ class MailuUserSyncResult:
     updated: int = 0
     skipped: int = 0
     failures: int = 0
+
+
+class PasswordTooLongError(RuntimeError):
+    pass
     mailboxes: int = 0
 
 
@@ -240,13 +244,34 @@ class MailuService:
 
         mailbox_ok = False
         failed = False
+        rotated = False
         try:
             mailbox_ok = self._ensure_mailbox(conn, mailu_email, app_password, _display_name(user))
+        except PasswordTooLongError as exc:
+            rotated = True
+            app_password = random_password(24)
+            try:
+                keycloak_admin.set_user_attribute(username, MAILU_APP_PASSWORD_ATTR, app_password)
+                logger.info(
+                    "mailu app password rotated",
+                    extra={
+                        "event": "mailu_sync",
+                        "status": "updated",
+                        "detail": "app password exceeded bcrypt limit",
+                        "username": username,
+                    },
+                )
+                mailbox_ok = self._ensure_mailbox(conn, mailu_email, app_password, _display_name(user))
+            except Exception as retry_exc:
+                self._log_sync_error(username, str(retry_exc))
+                failed = True
         except Exception as exc:
             self._log_sync_error(username, str(exc))
             failed = True
 
         result = MailuUserSyncResult(skipped=1, updated=updated)
+        if rotated:
+            result = MailuUserSyncResult(skipped=1, updated=max(updated, 1))
         if failed:
             result = MailuUserSyncResult(failures=1, updated=updated)
         elif mailbox_ok:
@@ -266,10 +291,15 @@ class MailuService:
         if not _domain_matches(email):
             return False
         if _password_too_long(password):
-            raise ValueError("mailu password exceeds bcrypt limit")
+            raise PasswordTooLongError("mailu password exceeds bcrypt limit")
 
         localpart, domain = email.split("@", 1)
-        hashed = bcrypt_sha256.hash(password)
+        try:
+            hashed = bcrypt_sha256.hash(password)
+        except ValueError as exc:
+            if "password cannot be longer than 72 bytes" in str(exc):
+                raise PasswordTooLongError(str(exc)) from exc
+            raise
         now = datetime.now(timezone.utc)
         with conn.cursor() as cur:
             cur.execute(
