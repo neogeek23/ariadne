@@ -10,3 +10,4 @@ prometheus-client==0.21.1
 PyYAML==6.0.2
 coolname==2.2.0
 passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
