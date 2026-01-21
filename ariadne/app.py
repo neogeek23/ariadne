@@ -21,6 +21,9 @@ from .services.keycloak_admin import keycloak_admin
 from .services.keycloak_profile import run_profile_sync
 from .services.mailu import mailu
 from .services.nextcloud import nextcloud
+from .services.image_sweeper import image_sweeper
+from .services.opensearch_prune import prune_indices
+from .services.pod_cleaner import clean_finished_pods
 from .services.vaultwarden_sync import run_vaultwarden_sync
 from .services.vault import vault
 from .services.wger import wger
@@ -96,6 +99,16 @@ def _startup() -> None:
         settings.nextcloud_sync_cron,
         lambda: nextcloud.sync_mail(wait=False),
     )
+    scheduler.add_task(
+        "schedule.nextcloud_cron",
+        settings.nextcloud_cron,
+        lambda: nextcloud.run_cron(),
+    )
+    scheduler.add_task(
+        "schedule.nextcloud_maintenance",
+        settings.nextcloud_maintenance_cron,
+        lambda: nextcloud.run_maintenance(),
+    )
     scheduler.add_task("schedule.vaultwarden_sync", settings.vaultwarden_sync_cron, run_vaultwarden_sync)
     scheduler.add_task(
         "schedule.keycloak_profile",
@@ -103,6 +116,26 @@ def _startup() -> None:
         run_profile_sync,
     )
     scheduler.add_task("schedule.wger_admin", settings.wger_admin_cron, lambda: wger.ensure_admin(wait=False))
+    scheduler.add_task(
+        "schedule.firefly_cron",
+        settings.firefly_cron,
+        lambda: firefly.run_cron(),
+    )
+    scheduler.add_task(
+        "schedule.pod_cleaner",
+        settings.pod_cleaner_cron,
+        clean_finished_pods,
+    )
+    scheduler.add_task(
+        "schedule.opensearch_prune",
+        settings.opensearch_prune_cron,
+        prune_indices,
+    )
+    scheduler.add_task(
+        "schedule.image_sweeper",
+        settings.image_sweeper_cron,
+        lambda: image_sweeper.run(wait=True),
+    )
     scheduler.add_task(
         "schedule.vault_k8s_auth",
         settings.vault_k8s_auth_cron,
@@ -139,9 +172,15 @@ def _startup() -> None:
         extra={
             "event": "startup",
             "mailu_cron": settings.mailu_sync_cron,
-            "nextcloud_cron": settings.nextcloud_sync_cron,
+            "nextcloud_mail_cron": settings.nextcloud_sync_cron,
+            "nextcloud_cron": settings.nextcloud_cron,
+            "nextcloud_maintenance_cron": settings.nextcloud_maintenance_cron,
             "vaultwarden_cron": settings.vaultwarden_sync_cron,
             "wger_admin_cron": settings.wger_admin_cron,
+            "firefly_cron": settings.firefly_cron,
+            "pod_cleaner_cron": settings.pod_cleaner_cron,
+            "opensearch_prune_cron": settings.opensearch_prune_cron,
+            "image_sweeper_cron": settings.image_sweeper_cron,
             "vault_k8s_auth_cron": settings.vault_k8s_auth_cron,
             "vault_oidc_cron": settings.vault_oidc_cron,
             "comms_guest_name_cron": settings.comms_guest_name_cron,

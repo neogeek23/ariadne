@@ -82,6 +82,29 @@ def test_get_json_rejects_non_dict(monkeypatch) -> None:
         k8s_client.get_json("/api/test")
 
 
+def test_delete_json_success(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(k8s_api_timeout_sec=5.0)
+    monkeypatch.setattr(k8s_client, "settings", dummy_settings)
+    monkeypatch.setattr(k8s_client, "_read_service_account", lambda: ("token", "/tmp/ca"))
+    client = DummyClient()
+    monkeypatch.setattr(k8s_client.httpx, "Client", lambda *args, **kwargs: client)
+
+    result = k8s_client.delete_json("/api/test")
+    assert result == {"ok": True}
+
+
+def test_delete_json_rejects_non_dict(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(k8s_api_timeout_sec=5.0)
+    monkeypatch.setattr(k8s_client, "settings", dummy_settings)
+    monkeypatch.setattr(k8s_client, "_read_service_account", lambda: ("token", "/tmp/ca"))
+    client = DummyClient()
+    client.payload = ["bad"]
+    monkeypatch.setattr(k8s_client.httpx, "Client", lambda *args, **kwargs: client)
+
+    with pytest.raises(RuntimeError):
+        k8s_client.delete_json("/api/test")
+
+
 def test_read_service_account(monkeypatch, tmp_path) -> None:
     sa_dir = tmp_path / "sa"
     sa_dir.mkdir()

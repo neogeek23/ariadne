@@ -89,32 +89,32 @@ class CronScheduler:
         detail = None
         result_detail = ""
         result_payload: Any | None = None
-        self._logger.info(
-            "schedule task started",
-            extra={"event": "schedule_start", "task": task.name},
-        )
-        try:
-            with task_context(task.name):
+        with task_context(task.name):
+            self._logger.info(
+                "schedule task started",
+                extra={"event": "schedule_start", "task": task.name},
+            )
+            try:
                 result = task.runner()
                 result_detail, result_payload = self._format_result(result)
-        except Exception as exc:
-            status = "error"
-            detail = str(exc).strip() or "task failed"
-        finished = datetime.now(timezone.utc)
-        duration_sec = (finished - started).total_seconds()
-        detail_value = detail or result_detail or ""
-        record_task_run(task.name, status, duration_sec)
-        self._logger.info(
-            "schedule task finished",
-            extra={
-                "event": "schedule_finish",
-                "task": task.name,
-                "status": status,
-                "duration_sec": round(duration_sec, 3),
-                "detail": detail_value,
-                "result": result_payload if result_payload is not None else "",
-            },
-        )
+            except Exception as exc:
+                status = "error"
+                detail = str(exc).strip() or "task failed"
+            finished = datetime.now(timezone.utc)
+            duration_sec = (finished - started).total_seconds()
+            detail_value = detail or result_detail or ""
+            record_task_run(task.name, status, duration_sec)
+            self._logger.info(
+                "schedule task finished",
+                extra={
+                    "event": "schedule_finish",
+                    "task": task.name,
+                    "status": status,
+                    "duration_sec": round(duration_sec, 3),
+                    "detail": detail_value,
+                    "result": result_payload if result_payload is not None else "",
+                },
+            )
         try:
             event_detail: dict[str, Any] = {
                 "task": task.name,

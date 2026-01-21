@@ -104,7 +104,15 @@ spec:
               --out "${COVERAGE_JSON}" \
               --source ariadne \
               --fail-under "${COVERAGE_MIN}" \
-              -m pytest -q --junitxml "${JUNIT_XML}"
+              -m pytest -ra -vv --durations=20 --junitxml "${JUNIT_XML}"
+            python - <<'PY'
+            import json
+            with open("build/coverage.json", "r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+            summary = payload.get("summary") or {}
+            percent = summary.get("percent_covered")
+            print(f"Coverage summary: {percent:.2f}%" if percent is not None else "Coverage summary unavailable")
+            PY
           '''
         }
       }
@@ -195,6 +203,8 @@ spec:
 
   post {
     always {
+      junit allowEmptyResults: true, testResults: 'build/junit.xml'
+      archiveArtifacts artifacts: 'build/junit.xml,build/coverage.json', allowEmptyArchive: true, fingerprint: true
       script {
         def props = fileExists('build.env') ? readProperties(file: 'build.env') : [:]
         echo "Build complete for ${props['SEMVER'] ?: env.VERSION_TAG}"

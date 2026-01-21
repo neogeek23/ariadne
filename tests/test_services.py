@@ -5,28 +5,28 @@ import types
 
 import pytest
 
-from ariadne.services.comms import CommsService
 from ariadne.services.firefly import FireflyService
 from ariadne.services.mailu import MailuService
 from ariadne.services.nextcloud import NextcloudService
-from ariadne.services.vault import VaultService
 from ariadne.services.wger import WgerService
 from ariadne.services.vaultwarden import VaultwardenService
 
 
-class DummySpawner:
-    def __init__(self, namespace, cronjob, manifest=None):
-        self.namespace = namespace
-        self.cronjob = cronjob
+class DummyExecutor:
+    def __init__(self, stdout: str = "ok", stderr: str = "", exit_code: int = 0):
         self.calls = []
+        self._stdout = stdout
+        self._stderr = stderr
+        self._exit_code = exit_code
 
-    def trigger_and_wait(self, label_suffix, env_overrides, timeout_sec, job_ttl_seconds=None):
-        self.calls.append((label_suffix, env_overrides, timeout_sec, job_ttl_seconds))
-        return {"job": "test", "status": "ok"}
-
-    def trigger(self, label_suffix, env_overrides, job_ttl_seconds=None):
-        self.calls.append((label_suffix, env_overrides, job_ttl_seconds))
-        return {"job": "test", "status": "queued"}
+    def exec(self, command, env=None, timeout_sec=None, check=True):
+        self.calls.append((command, env, timeout_sec, check))
+        return types.SimpleNamespace(
+            stdout=self._stdout,
+            stderr=self._stderr,
+            exit_code=self._exit_code,
+            ok=self._exit_code == 0,
+        )
 
 
 class DummyClient:
@@ -72,112 +72,112 @@ class DummyVaultwardenClient:
         return None
 
 
-def test_nextcloud_sync_mail_builds_env(monkeypatch) -> None:
+def test_nextcloud_sync_mail_no_user(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         nextcloud_namespace="nextcloud",
         nextcloud_mail_sync_cronjob="nextcloud-mail-sync",
         nextcloud_mail_sync_wait_timeout_sec=90.0,
         nextcloud_mail_sync_job_ttl_sec=3600,
+        nextcloud_pod_label="app=nextcloud",
+        nextcloud_container="nextcloud",
+        nextcloud_exec_timeout_sec=30.0,
+        nextcloud_db_host="",
+        nextcloud_db_port=5432,
+        nextcloud_db_name="nextcloud",
+        nextcloud_db_user="nextcloud",
+        nextcloud_db_password="",
+        mailu_domain="bstein.dev",
+        mailu_host="mail.bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.nextcloud.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.nextcloud.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.nextcloud.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr("ariadne.services.nextcloud.keycloak_admin.find_user", lambda *_args, **_kwargs: None)
 
     svc = NextcloudService()
     result = svc.sync_mail("alice", wait=True)
-
     assert result["status"] == "ok"
-    spawner = svc._spawner
-    assert spawner.calls
-    label, env, timeout, ttl = spawner.calls[0]
-    assert label == "alice"
-    assert {item["name"]: item["value"] for item in env}["ONLY_USERNAME"] == "alice"
-    assert ttl == 3600
 
 
-def test_wger_sync_user_env(monkeypatch) -> None:
+def test_wger_sync_user_exec(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         wger_namespace="health",
         wger_user_sync_cronjob="wger-user-sync",
         wger_admin_cronjob="wger-admin-ensure",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.wger.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+
+    calls: list[dict[str, str]] = []
+
+    class DummyExecutor:
+        def exec(self, _cmd, env=None, timeout_sec=None, check=True):
+            calls.append(env or {})
+            return types.SimpleNamespace(stdout="ok", stderr="", exit_code=0, ok=True)
+
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = WgerService()
     result = svc.sync_user("alice", "alice@bstein.dev", "pw", wait=True)
-
     assert result["status"] == "ok"
-    user_spawner = svc._user_spawner
-    label, env, _, _ = user_spawner.calls[0]
-    assert label == "alice"
-    env_map = {item["name"]: item["value"] for item in env}
-    assert env_map["WGER_USERNAME"] == "alice"
-    assert env_map["WGER_EMAIL"] == "alice@bstein.dev"
+    assert calls[0]["WGER_USERNAME"] == "alice"
 
 
-def test_wger_sync_user_queued(monkeypatch) -> None:
+def test_wger_ensure_admin_exec(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         wger_namespace="health",
         wger_user_sync_cronjob="wger-user-sync",
         wger_admin_cronjob="wger-admin-ensure",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.wger.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+
+    calls: list[dict[str, str]] = []
+
+    class DummyExecutor:
+        def exec(self, _cmd, env=None, timeout_sec=None, check=True):
+            calls.append(env or {})
+            return types.SimpleNamespace(stdout="ok", stderr="", exit_code=0, ok=True)
+
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = WgerService()
-    result = svc.sync_user("alice", "alice@bstein.dev", "pw", wait=False)
-    assert result["status"] == "queued"
+    result = svc.ensure_admin(wait=False)
+    assert result["status"] == "ok"
+    assert calls[0]["WGER_ADMIN_USERNAME"] == "admin"
 
 
-def test_firefly_sync_user_env(monkeypatch) -> None:
+def test_firefly_sync_user_exec(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         firefly_namespace="finance",
         firefly_user_sync_cronjob="firefly-user-sync",
         firefly_user_sync_wait_timeout_sec=60.0,
+        firefly_pod_label="app=firefly",
+        firefly_container="firefly",
+        firefly_cron_base_url="http://firefly/cron",
+        firefly_cron_token="token",
+        firefly_cron_timeout_sec=10.0,
     )
     monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.firefly.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+
+    class DummyExecutor:
+        def exec(self, _cmd, env=None, timeout_sec=None, check=True):
+            return types.SimpleNamespace(stdout="ok", stderr="", exit_code=0, ok=True)
+
+    monkeypatch.setattr("ariadne.services.firefly.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = FireflyService()
     result = svc.sync_user("alice@bstein.dev", "pw", wait=True)
-
     assert result["status"] == "ok"
-    spawner = svc._spawner
-    label, env, _, _ = spawner.calls[0]
-    assert label == "alice"
-    env_map = {item["name"]: item["value"] for item in env}
-    assert env_map["FIREFLY_USER_EMAIL"] == "alice@bstein.dev"
-
-
-def test_firefly_sync_user_queued(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        firefly_namespace="finance",
-        firefly_user_sync_cronjob="firefly-user-sync",
-        firefly_user_sync_wait_timeout_sec=60.0,
-    )
-    monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.firefly.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = FireflyService()
-    result = svc.sync_user("alice@bstein.dev", "pw", wait=False)
-    assert result["status"] == "queued"
 
 
 def test_firefly_sync_missing_inputs(monkeypatch) -> None:
@@ -185,12 +185,14 @@ def test_firefly_sync_missing_inputs(monkeypatch) -> None:
         firefly_namespace="finance",
         firefly_user_sync_cronjob="firefly-user-sync",
         firefly_user_sync_wait_timeout_sec=60.0,
+        firefly_pod_label="app=firefly",
+        firefly_container="firefly",
+        firefly_cron_base_url="http://firefly/cron",
+        firefly_cron_token="token",
+        firefly_cron_timeout_sec=10.0,
     )
     monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.firefly.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.firefly.PodExecutor", lambda *_args, **_kwargs: None)
 
     svc = FireflyService()
     with pytest.raises(RuntimeError):
@@ -204,6 +206,11 @@ def test_firefly_sync_missing_config(monkeypatch) -> None:
         firefly_namespace="",
         firefly_user_sync_cronjob="",
         firefly_user_sync_wait_timeout_sec=60.0,
+        firefly_pod_label="app=firefly",
+        firefly_container="firefly",
+        firefly_cron_base_url="http://firefly/cron",
+        firefly_cron_token="token",
+        firefly_cron_timeout_sec=10.0,
     )
     monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
     svc = FireflyService()
@@ -211,146 +218,39 @@ def test_firefly_sync_missing_config(monkeypatch) -> None:
         svc.sync_user("alice@bstein.dev", "pw", wait=True)
 
 
-def test_vault_sync_jobs(monkeypatch) -> None:
+def test_firefly_run_cron(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
-        vault_namespace="vault",
-        vault_k8s_auth_cronjob="vault-k8s-auth-config",
-        vault_oidc_cronjob="vault-oidc-config",
-        vault_job_wait_timeout_sec=120.0,
+        firefly_namespace="finance",
+        firefly_user_sync_cronjob="firefly-user-sync",
+        firefly_user_sync_wait_timeout_sec=60.0,
+        firefly_pod_label="app=firefly",
+        firefly_container="firefly",
+        firefly_cron_base_url="http://firefly/cron",
+        firefly_cron_token="token",
+        firefly_cron_timeout_sec=10.0,
     )
-    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.vault.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
+    monkeypatch.setattr("ariadne.services.firefly.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
-    svc = VaultService()
-    result = svc.sync_k8s_auth(wait=True)
+    class DummyHTTP:
+        def __init__(self):
+            self.calls = []
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, url):
+            self.calls.append(url)
+            return types.SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr("ariadne.services.firefly.httpx.Client", lambda *args, **kwargs: DummyHTTP())
+
+    svc = FireflyService()
+    result = svc.run_cron()
     assert result["status"] == "ok"
-    spawner = svc._k8s_auth_spawner
-    label, _, timeout, _ = spawner.calls[0]
-    assert label == "k8s-auth"
-    assert timeout == 120.0
-
-
-def test_vault_sync_k8s_auth_queue(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        vault_namespace="vault",
-        vault_k8s_auth_cronjob="vault-k8s-auth-config",
-        vault_oidc_cronjob="vault-oidc-config",
-        vault_job_wait_timeout_sec=120.0,
-    )
-    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.vault.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = VaultService()
-    result = svc.sync_k8s_auth(wait=False)
-    assert result["status"] == "queued"
-
-
-def test_vault_sync_oidc_queue(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        vault_namespace="vault",
-        vault_k8s_auth_cronjob="vault-k8s-auth-config",
-        vault_oidc_cronjob="vault-oidc-config",
-        vault_job_wait_timeout_sec=120.0,
-    )
-    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.vault.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = VaultService()
-    result = svc.sync_oidc(wait=False)
-    assert result["status"] == "queued"
-
-
-def test_vault_sync_oidc_wait(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        vault_namespace="vault",
-        vault_k8s_auth_cronjob="vault-k8s-auth-config",
-        vault_oidc_cronjob="vault-oidc-config",
-        vault_job_wait_timeout_sec=120.0,
-    )
-    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.vault.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = VaultService()
-    result = svc.sync_oidc(wait=True)
-    assert result["status"] == "ok"
-
-
-def test_comms_jobs(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        comms_namespace="comms",
-        comms_guest_name_cronjob="guest-name-randomizer",
-        comms_pin_invite_cronjob="pin-othrys-invite",
-        comms_reset_room_cronjob="othrys-room-reset",
-        comms_seed_room_cronjob="seed-othrys-room",
-        comms_job_wait_timeout_sec=60.0,
-    )
-    monkeypatch.setattr("ariadne.services.comms.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.comms.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = CommsService()
-    result = svc.run_guest_name_randomizer(wait=True)
-
-    assert result["status"] == "ok"
-    spawner = svc._guest_name_spawner
-    label, _, timeout, _ = spawner.calls[0]
-    assert label == "guest-name"
-    assert timeout == 60.0
-
-
-def test_comms_pin_invite(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        comms_namespace="comms",
-        comms_guest_name_cronjob="guest-name-randomizer",
-        comms_pin_invite_cronjob="pin-othrys-invite",
-        comms_reset_room_cronjob="othrys-room-reset",
-        comms_seed_room_cronjob="seed-othrys-room",
-        comms_job_wait_timeout_sec=60.0,
-    )
-    monkeypatch.setattr("ariadne.services.comms.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.comms.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = CommsService()
-    result = svc.run_pin_invite(wait=False)
-    assert result["status"] == "queued"
-
-
-def test_comms_reset_and_seed(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        comms_namespace="comms",
-        comms_guest_name_cronjob="guest-name-randomizer",
-        comms_pin_invite_cronjob="pin-othrys-invite",
-        comms_reset_room_cronjob="othrys-room-reset",
-        comms_seed_room_cronjob="seed-othrys-room",
-        comms_job_wait_timeout_sec=60.0,
-    )
-    monkeypatch.setattr("ariadne.services.comms.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.comms.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
-
-    svc = CommsService()
-    assert svc.run_reset_room(wait=False)["status"] == "queued"
-    assert svc.run_seed_room(wait=True)["status"] == "ok"
 
 
 def test_mailu_sync_includes_force(monkeypatch) -> None:
@@ -737,37 +637,21 @@ def test_nextcloud_missing_config(monkeypatch) -> None:
         nextcloud_mail_sync_cronjob="",
         nextcloud_mail_sync_wait_timeout_sec=90.0,
         nextcloud_mail_sync_job_ttl_sec=3600,
+        nextcloud_pod_label="app=nextcloud",
+        nextcloud_container="nextcloud",
+        nextcloud_exec_timeout_sec=30.0,
+        nextcloud_db_host="",
+        nextcloud_db_port=5432,
+        nextcloud_db_name="nextcloud",
+        nextcloud_db_user="nextcloud",
+        nextcloud_db_password="",
+        mailu_domain="bstein.dev",
+        mailu_host="mail.bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.nextcloud.settings", dummy)
     svc = NextcloudService()
     with pytest.raises(RuntimeError):
         svc.sync_mail("alice")
-
-
-def test_vault_sync_missing_config(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        vault_namespace="",
-        vault_k8s_auth_cronjob="",
-        vault_oidc_cronjob="",
-        vault_job_wait_timeout_sec=120.0,
-    )
-    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
-    svc = VaultService()
-    with pytest.raises(RuntimeError):
-        svc.sync_k8s_auth(wait=True)
-
-
-def test_vault_sync_oidc_missing_config(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        vault_namespace="",
-        vault_k8s_auth_cronjob="",
-        vault_oidc_cronjob="",
-        vault_job_wait_timeout_sec=120.0,
-    )
-    monkeypatch.setattr("ariadne.services.vault.settings", dummy)
-    svc = VaultService()
-    with pytest.raises(RuntimeError):
-        svc.sync_oidc(wait=True)
 
 
 def test_wger_sync_missing_inputs(monkeypatch) -> None:
@@ -776,12 +660,14 @@ def test_wger_sync_missing_inputs(monkeypatch) -> None:
         wger_user_sync_cronjob="wger-user-sync",
         wger_admin_cronjob="wger-admin-ensure",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.wger.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = WgerService()
     with pytest.raises(RuntimeError):
@@ -796,8 +682,14 @@ def test_wger_sync_missing_config(monkeypatch) -> None:
         wger_user_sync_cronjob="",
         wger_admin_cronjob="wger-admin-ensure",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
     svc = WgerService()
     with pytest.raises(RuntimeError):
         svc.sync_user("alice", "email", "pw", wait=True)
@@ -809,34 +701,38 @@ def test_wger_ensure_admin(monkeypatch) -> None:
         wger_user_sync_cronjob="wger-user-sync",
         wger_admin_cronjob="wger-admin-ensure",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.wger.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = WgerService()
     result = svc.ensure_admin(wait=True)
     assert result["status"] == "ok"
 
 
-def test_wger_ensure_admin_queue(monkeypatch) -> None:
+def test_wger_ensure_admin_missing_creds(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         wger_namespace="health",
         wger_user_sync_cronjob="wger-user-sync",
         wger_admin_cronjob="wger-admin-ensure",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="",
+        wger_admin_password="",
+        wger_admin_email="",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.wger.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = WgerService()
-    result = svc.ensure_admin(wait=False)
-    assert result["status"] == "queued"
+    result = svc.ensure_admin(wait=True)
+    assert result["status"] == "error"
 
 
 def test_wger_ensure_admin_missing_config(monkeypatch) -> None:
@@ -845,45 +741,17 @@ def test_wger_ensure_admin_missing_config(monkeypatch) -> None:
         wger_user_sync_cronjob="wger-user-sync",
         wger_admin_cronjob="",
         wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.wger.settings", dummy)
+    monkeypatch.setattr("ariadne.services.wger.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
     svc = WgerService()
     with pytest.raises(RuntimeError):
         svc.ensure_admin(wait=True)
-
-
-def test_comms_missing_config(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        comms_namespace="",
-        comms_guest_name_cronjob="guest-name-randomizer",
-        comms_pin_invite_cronjob="pin-othrys-invite",
-        comms_reset_room_cronjob="othrys-room-reset",
-        comms_seed_room_cronjob="seed-othrys-room",
-        comms_job_wait_timeout_sec=60.0,
-    )
-    monkeypatch.setattr("ariadne.services.comms.settings", dummy)
-    svc = CommsService()
-    with pytest.raises(RuntimeError):
-        svc.run_guest_name_randomizer(wait=True)
-
-
-def test_comms_missing_config_variants(monkeypatch) -> None:
-    dummy = types.SimpleNamespace(
-        comms_namespace="",
-        comms_guest_name_cronjob="guest-name-randomizer",
-        comms_pin_invite_cronjob="pin-othrys-invite",
-        comms_reset_room_cronjob="othrys-room-reset",
-        comms_seed_room_cronjob="seed-othrys-room",
-        comms_job_wait_timeout_sec=60.0,
-    )
-    monkeypatch.setattr("ariadne.services.comms.settings", dummy)
-    svc = CommsService()
-    with pytest.raises(RuntimeError):
-        svc.run_pin_invite(wait=True)
-    with pytest.raises(RuntimeError):
-        svc.run_reset_room(wait=True)
-    with pytest.raises(RuntimeError):
-        svc.run_seed_room(wait=True)
 
 
 def test_mailu_mailbox_exists_handles_error(monkeypatch) -> None:
@@ -986,31 +854,47 @@ def test_nextcloud_sync_missing_username(monkeypatch) -> None:
         nextcloud_mail_sync_cronjob="nextcloud-mail-sync",
         nextcloud_mail_sync_wait_timeout_sec=90.0,
         nextcloud_mail_sync_job_ttl_sec=3600,
+        nextcloud_pod_label="app=nextcloud",
+        nextcloud_container="nextcloud",
+        nextcloud_exec_timeout_sec=30.0,
+        nextcloud_db_host="",
+        nextcloud_db_port=5432,
+        nextcloud_db_name="nextcloud",
+        nextcloud_db_user="nextcloud",
+        nextcloud_db_password="",
+        mailu_domain="bstein.dev",
+        mailu_host="mail.bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.nextcloud.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.nextcloud.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.nextcloud.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = NextcloudService()
     with pytest.raises(RuntimeError):
         svc.sync_mail(" ", wait=True)
 
 
-def test_nextcloud_sync_queue(monkeypatch) -> None:
+def test_nextcloud_sync_no_match(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         nextcloud_namespace="nextcloud",
         nextcloud_mail_sync_cronjob="nextcloud-mail-sync",
         nextcloud_mail_sync_wait_timeout_sec=90.0,
         nextcloud_mail_sync_job_ttl_sec=3600,
+        nextcloud_pod_label="app=nextcloud",
+        nextcloud_container="nextcloud",
+        nextcloud_exec_timeout_sec=30.0,
+        nextcloud_db_host="",
+        nextcloud_db_port=5432,
+        nextcloud_db_name="nextcloud",
+        nextcloud_db_user="nextcloud",
+        nextcloud_db_password="",
+        mailu_domain="bstein.dev",
+        mailu_host="mail.bstein.dev",
     )
     monkeypatch.setattr("ariadne.services.nextcloud.settings", dummy)
-    monkeypatch.setattr(
-        "ariadne.services.nextcloud.JobSpawner",
-        lambda ns, cj, manifest=None: DummySpawner(ns, cj, manifest),
-    )
+    monkeypatch.setattr("ariadne.services.nextcloud.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr("ariadne.services.nextcloud.keycloak_admin.find_user", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("ariadne.services.nextcloud.PodExecutor", lambda *_args, **_kwargs: DummyExecutor())
 
     svc = NextcloudService()
     result = svc.sync_mail("alice", wait=False)
-    assert result["status"] == "queued"
+    assert result["status"] == "ok"

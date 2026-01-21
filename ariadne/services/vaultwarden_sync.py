@@ -77,7 +77,7 @@ def _vaultwarden_email_for_user(user: dict[str, Any]) -> str:
     if email and email.lower().endswith(f"@{settings.mailu_domain.lower()}"):
         return email
 
-    return ""
+    return f"{username}@{settings.mailu_domain}"
 
 
 def _set_user_attribute_if_missing(username: str, user: dict[str, Any], key: str, value: str) -> None:
@@ -155,6 +155,7 @@ def run_vaultwarden_sync() -> VaultwardenSyncSummary:
             continue
 
         try:
+            _set_user_attribute_if_missing(username, full_user, "mailu_email", email)
             _set_user_attribute_if_missing(username, full_user, VAULTWARDEN_EMAIL_ATTR, email)
         except Exception:
             pass

@@ -362,7 +362,7 @@ class ProvisioningManager:
                 # Task: trigger Nextcloud mail sync
                 start = datetime.now(timezone.utc)
                 try:
-                    if not settings.nextcloud_namespace or not settings.nextcloud_mail_sync_cronjob:
+                    if not settings.nextcloud_namespace:
                         detail = "sync disabled"
                         self._upsert_task(conn, request_code, "nextcloud_mail_sync", "ok", detail)
                         self._record_task(request_code, "nextcloud_mail_sync", "ok", detail, start)

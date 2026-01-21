@@ -1,59 +1,860 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+import base64
+import random
+import time
+import urllib.parse
 from typing import Any
 
-from ..k8s.jobs import JobSpawner
-from ..k8s.manifests import load_cronjob_manifest
+import httpx
+import psycopg
+
 from ..settings import settings
+from ..utils.logging import get_logger
+
+
+logger = get_logger(__name__)
+
+
+_ADJ = [
+    "brisk",
+    "calm",
+    "eager",
+    "gentle",
+    "merry",
+    "nifty",
+    "rapid",
+    "sunny",
+    "witty",
+    "zesty",
+    "amber",
+    "bold",
+    "bright",
+    "crisp",
+    "daring",
+    "frosty",
+    "glad",
+    "jolly",
+    "lively",
+    "mellow",
+    "quiet",
+    "ripe",
+    "serene",
+    "spry",
+    "tidy",
+    "vivid",
+    "warm",
+    "wild",
+    "clever",
+    "kind",
+]
+
+_NOUN = [
+    "otter",
+    "falcon",
+    "comet",
+    "ember",
+    "grove",
+    "harbor",
+    "meadow",
+    "raven",
+    "river",
+    "summit",
+    "breeze",
+    "cedar",
+    "cinder",
+    "cove",
+    "delta",
+    "forest",
+    "glade",
+    "lark",
+    "marsh",
+    "peak",
+    "pine",
+    "quartz",
+    "reef",
+    "ridge",
+    "sable",
+    "sage",
+    "shore",
+    "thunder",
+    "vale",
+    "zephyr",
+]
+
+
+@dataclass(frozen=True)
+class CommsSummary:
+    processed: int
+    renamed: int
+    pruned: int
+    skipped: int
+    detail: str = ""
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _canon_user(user: str, server_name: str) -> str:
+    user = (user or "").strip()
+    if user.startswith("@") and ":" in user:
+        return user
+    user = user.lstrip("@")
+    if ":" in user:
+        return f"@{user}"
+    return f"@{user}:{server_name}"
+
+
+def _needs_rename_username(username: str) -> bool:
+    return username.isdigit() or username.startswith("guest-")
+
+
+def _needs_rename_display(display: str | None) -> bool:
+    if not display:
+        return True
+    return display.isdigit() or display.startswith("guest-")
+
+
+def _random_name(existing: set[str]) -> str | None:
+    for _ in range(30):
+        candidate = f"{random.choice(_ADJ)}-{random.choice(_NOUN)}"
+        if candidate not in existing:
+            existing.add(candidate)
+            return candidate
+    return None
 
 
 class CommsService:
-    def __init__(self) -> None:
-        self._guest_name_spawner = JobSpawner(
-            settings.comms_namespace,
-            settings.comms_guest_name_cronjob,
-            load_cronjob_manifest("comms/guest-name-job.yaml"),
+    def __init__(self, client_factory: type[httpx.Client] = httpx.Client) -> None:
+        self._client_factory = client_factory
+
+    def _client(self) -> httpx.Client:
+        return self._client_factory(timeout=settings.comms_timeout_sec)
+
+    def _mas_admin_token(self, client: httpx.Client) -> str:
+        if not settings.comms_mas_admin_client_id or not settings.comms_mas_admin_client_secret:
+            raise RuntimeError("mas admin client credentials missing")
+        basic = base64.b64encode(
+            f"{settings.comms_mas_admin_client_id}:{settings.comms_mas_admin_client_secret}".encode()
+        ).decode()
+        last_err: Exception | None = None
+        for attempt in range(5):
+            try:
+                resp = client.post(
+                    settings.comms_mas_token_url,
+                    headers={"Authorization": f"Basic {basic}"},
+                    data={"grant_type": "client_credentials", "scope": "urn:mas:admin"},
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+                token = payload.get("access_token")
+                if not isinstance(token, str) or not token:
+                    raise RuntimeError("missing mas access token")
+                return token
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                time.sleep(2**attempt)
+        raise RuntimeError(str(last_err) if last_err else "mas admin token failed")
+
+    def _mas_user_id(self, client: httpx.Client, token: str, username: str) -> str:
+        url = f"{settings.comms_mas_admin_api_base}/users/by-username/{urllib.parse.quote(username)}"
+        resp = client.get(url, headers=_auth(token))
+        resp.raise_for_status()
+        payload = resp.json()
+        return payload["data"]["id"]
+
+    def _mas_personal_session(self, client: httpx.Client, token: str, user_id: str) -> tuple[str, str]:
+        resp = client.post(
+            f"{settings.comms_mas_admin_api_base}/personal-sessions",
+            headers=_auth(token),
+            json={
+                "actor_user_id": user_id,
+                "human_name": "guest-name-randomizer",
+                "scope": "urn:matrix:client:api:*",
+                "expires_in": 300,
+            },
         )
-        self._pin_invite_spawner = JobSpawner(
-            settings.comms_namespace,
-            settings.comms_pin_invite_cronjob,
-            load_cronjob_manifest("comms/pin-othrys-job.yaml"),
+        resp.raise_for_status()
+        payload = resp.json().get("data", {})
+        session_id = payload.get("id")
+        attrs = (payload.get("attributes") or {}) if isinstance(payload, dict) else {}
+        access_token = attrs.get("access_token")
+        if not isinstance(access_token, str) or not isinstance(session_id, str):
+            raise RuntimeError("invalid personal session response")
+        return access_token, session_id
+
+    def _mas_revoke_session(self, client: httpx.Client, token: str, session_id: str) -> None:
+        try:
+            client.post(
+                f"{settings.comms_mas_admin_api_base}/personal-sessions/{urllib.parse.quote(session_id)}/revoke",
+                headers=_auth(token),
+                json={},
+            )
+        except Exception:
+            return
+
+    def _resolve_alias(self, client: httpx.Client, token: str, alias: str) -> str:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{urllib.parse.quote(alias)}",
+            headers=_auth(token),
         )
-        self._reset_room_spawner = JobSpawner(
-            settings.comms_namespace,
-            settings.comms_reset_room_cronjob,
-            load_cronjob_manifest("comms/reset-othrys-room-job.yaml"),
+        resp.raise_for_status()
+        payload = resp.json()
+        return payload["room_id"]
+
+    def _room_members(self, client: httpx.Client, token: str, room_id: str) -> tuple[set[str], set[str]]:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/members",
+            headers=_auth(token),
         )
-        self._seed_room_spawner = JobSpawner(
-            settings.comms_namespace,
-            settings.comms_seed_room_cronjob,
-            load_cronjob_manifest("comms/seed-othrys-room.yaml"),
+        resp.raise_for_status()
+        payload = resp.json()
+        members: set[str] = set()
+        existing: set[str] = set()
+        for ev in payload.get("chunk", []) or []:
+            user_id = ev.get("state_key")
+            if isinstance(user_id, str) and user_id:
+                members.add(user_id)
+            display = (ev.get("content") or {}).get("displayname")
+            if isinstance(display, str) and display:
+                existing.add(display)
+        return members, existing
+
+    def _mas_list_users(self, client: httpx.Client, token: str) -> list[dict[str, Any]]:
+        users: list[dict[str, Any]] = []
+        cursor = None
+        while True:
+            url = f"{settings.comms_mas_admin_api_base}/users?page[size]=100"
+            if cursor:
+                url += f"&page[after]={urllib.parse.quote(cursor)}"
+            resp = client.get(url, headers=_auth(token))
+            resp.raise_for_status()
+            payload = resp.json()
+            data = payload.get("data") or []
+            if not isinstance(data, list) or not data:
+                break
+            users.extend([item for item in data if isinstance(item, dict)])
+            last = data[-1]
+            cursor = (
+                last.get("meta", {})
+                if isinstance(last, dict)
+                else {}
+            ).get("page", {}).get("cursor")
+            if not cursor:
+                break
+        return users
+
+    def _synapse_list_users(self, client: httpx.Client, token: str) -> list[dict[str, Any]]:
+        users: list[dict[str, Any]] = []
+        from_token = None
+        while True:
+            url = "{}/_synapse/admin/v2/users?local=true&deactivated=false&limit=100".format(
+                settings.comms_synapse_base
+            )
+            if from_token:
+                url += f"&from={urllib.parse.quote(from_token)}"
+            resp = client.get(url, headers=_auth(token))
+            resp.raise_for_status()
+            payload = resp.json()
+            users.extend([item for item in payload.get("users", []) if isinstance(item, dict)])
+            from_token = payload.get("next_token")
+            if not from_token:
+                break
+        return users
+
+    def _should_prune_guest(self, entry: dict[str, Any], now_ms: int) -> bool:
+        if not entry.get("is_guest"):
+            return False
+        last_seen = entry.get("last_seen_ts")
+        if last_seen is None:
+            return False
+        try:
+            last_seen = int(last_seen)
+        except (TypeError, ValueError):
+            return False
+        stale_ms = int(settings.comms_guest_stale_days) * 24 * 60 * 60 * 1000
+        return now_ms - last_seen > stale_ms
+
+    def _prune_guest(self, client: httpx.Client, token: str, user_id: str) -> bool:
+        try:
+            resp = client.delete(
+                f"{settings.comms_synapse_base}/_synapse/admin/v2/users/{urllib.parse.quote(user_id)}",
+                headers=_auth(token),
+                params={"erase": "true"},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.info(
+                "guest prune failed",
+                extra={"event": "comms_guest_prune", "status": "error", "detail": str(exc)},
+            )
+            return False
+        if resp.status_code in (200, 202, 204, 404):
+            return True
+        logger.info(
+            "guest prune failed",
+            extra={
+                "event": "comms_guest_prune",
+                "status": "error",
+                "detail": f"{resp.status_code} {resp.text}",
+            },
+        )
+        return False
+
+    def _get_displayname(self, client: httpx.Client, token: str, user_id: str) -> str | None:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/profile/{urllib.parse.quote(user_id)}",
+            headers=_auth(token),
+        )
+        resp.raise_for_status()
+        return resp.json().get("displayname")
+
+    def _get_displayname_admin(self, client: httpx.Client, token: str, user_id: str) -> str | None:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_synapse/admin/v2/users/{urllib.parse.quote(user_id)}",
+            headers=_auth(token),
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json().get("displayname")
+
+    def _set_displayname(
+        self,
+        client: httpx.Client,
+        token: str,
+        room_id: str,
+        user_id: str,
+        name: str,
+        in_room: bool,
+    ) -> None:
+        resp = client.put(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/profile/{urllib.parse.quote(user_id)}/displayname",
+            headers=_auth(token),
+            json={"displayname": name},
+        )
+        resp.raise_for_status()
+        if not in_room:
+            return
+        state_url = (
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}"
+            f"/state/m.room.member/{urllib.parse.quote(user_id)}"
+        )
+        client.put(
+            state_url,
+            headers=_auth(token),
+            json={"membership": "join", "displayname": name},
         )
 
-    def _trigger(self, spawner: JobSpawner, label_suffix: str, wait: bool) -> dict[str, Any]:
-        if wait:
-            return spawner.trigger_and_wait(label_suffix, None, settings.comms_job_wait_timeout_sec)
-        return spawner.trigger(label_suffix, None)
+    def _set_displayname_admin(self, client: httpx.Client, token: str, user_id: str, name: str) -> bool:
+        resp = client.put(
+            f"{settings.comms_synapse_base}/_synapse/admin/v2/users/{urllib.parse.quote(user_id)}",
+            headers=_auth(token),
+            json={"displayname": name},
+        )
+        return resp.status_code in (200, 201, 204)
+
+    def _db_rename_numeric(self, existing: set[str]) -> int:
+        if not settings.comms_synapse_db_password:
+            return 0
+        renamed = 0
+        conn = psycopg.connect(
+            host=settings.comms_synapse_db_host,
+            port=settings.comms_synapse_db_port,
+            dbname=settings.comms_synapse_db_name,
+            user=settings.comms_synapse_db_user,
+            password=settings.comms_synapse_db_password,
+        )
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    pattern = f"^@\\d+:{settings.comms_server_name}$"
+                    cur.execute(
+                        "SELECT user_id, full_user_id, displayname FROM profiles WHERE full_user_id ~ %s",
+                        (pattern,),
+                    )
+                    profile_rows = cur.fetchall()
+                    profile_index = {row[1]: row for row in profile_rows}
+                    for _user_id, full_user_id, display in profile_rows:
+                        if display and not _needs_rename_display(display):
+                            continue
+                        new_name = _random_name(existing)
+                        if not new_name:
+                            continue
+                        cur.execute(
+                            "UPDATE profiles SET displayname = %s WHERE full_user_id = %s",
+                            (new_name, full_user_id),
+                        )
+                        renamed += 1
+
+                    cur.execute(
+                        "SELECT name FROM users WHERE name ~ %s",
+                        (pattern,),
+                    )
+                    users = [row[0] for row in cur.fetchall()]
+                    if not users:
+                        return renamed
+                    cur.execute(
+                        "SELECT user_id, full_user_id FROM profiles WHERE full_user_id = ANY(%s)",
+                        (users,),
+                    )
+                    for existing_full in cur.fetchall():
+                        profile_index.setdefault(existing_full[1], existing_full)
+
+                    for full_user_id in users:
+                        if full_user_id in profile_index:
+                            continue
+                        localpart = full_user_id.split(":", 1)[0].lstrip("@")
+                        new_name = _random_name(existing)
+                        if not new_name:
+                            continue
+                        cur.execute(
+                            "INSERT INTO profiles (user_id, displayname, full_user_id) VALUES (%s, %s, %s) "
+                            "ON CONFLICT (full_user_id) DO UPDATE SET displayname = EXCLUDED.displayname",
+                            (localpart, new_name, full_user_id),
+                        )
+                        renamed += 1
+        finally:
+            conn.close()
+        return renamed
 
     def run_guest_name_randomizer(self, wait: bool = True) -> dict[str, Any]:
-        if not settings.comms_namespace or not settings.comms_guest_name_cronjob:
-            raise RuntimeError("comms guest name job not configured")
-        return self._trigger(self._guest_name_spawner, "guest-name", wait)
+        if not settings.comms_mas_admin_client_id or not settings.comms_mas_admin_client_secret:
+            raise RuntimeError("comms mas admin secret missing")
+        if not settings.comms_synapse_base:
+            raise RuntimeError("comms synapse base missing")
+
+        processed = renamed = pruned = skipped = 0
+        with self._client() as client:
+            admin_token = self._mas_admin_token(client)
+            seeder_id = self._mas_user_id(client, admin_token, settings.comms_seeder_user)
+            seeder_token, seeder_session = self._mas_personal_session(client, admin_token, seeder_id)
+            try:
+                room_id = self._resolve_alias(client, seeder_token, settings.comms_room_alias)
+                members, existing = self._room_members(client, seeder_token, room_id)
+                users = self._mas_list_users(client, admin_token)
+                mas_usernames: set[str] = set()
+                for user in users:
+                    attrs = user.get("attributes") or {}
+                    username = attrs.get("username") or ""
+                    if isinstance(username, str) and username:
+                        mas_usernames.add(username)
+                    legacy_guest = attrs.get("legacy_guest")
+                    if not isinstance(username, str) or not username:
+                        skipped += 1
+                        continue
+                    if not (legacy_guest or _needs_rename_username(username)):
+                        skipped += 1
+                        continue
+                    user_id = f"@{username}:{settings.comms_server_name}"
+                    access_token, session_id = self._mas_personal_session(client, admin_token, user["id"])
+                    try:
+                        display = self._get_displayname(client, access_token, user_id)
+                        if display and not _needs_rename_display(display):
+                            skipped += 1
+                            continue
+                        new_name = _random_name(existing)
+                        if not new_name:
+                            skipped += 1
+                            continue
+                        self._set_displayname(client, access_token, room_id, user_id, new_name, user_id in members)
+                        renamed += 1
+                    finally:
+                        self._mas_revoke_session(client, admin_token, session_id)
+
+                try:
+                    entries = self._synapse_list_users(client, seeder_token)
+                except Exception as exc:  # noqa: BLE001
+                    logger.info(
+                        "synapse admin list skipped",
+                        extra={"event": "comms_guest_list", "status": "error", "detail": str(exc)},
+                    )
+                    entries = []
+
+                now_ms = int(time.time() * 1000)
+                for entry in entries:
+                    user_id = entry.get("name") or ""
+                    if not user_id.startswith("@"):
+                        continue
+                    localpart = user_id.split(":", 1)[0].lstrip("@")
+                    if localpart in mas_usernames:
+                        continue
+                    is_guest = entry.get("is_guest")
+                    if is_guest and self._should_prune_guest(entry, now_ms):
+                        if self._prune_guest(client, seeder_token, user_id):
+                            pruned += 1
+                            continue
+                    if not (is_guest or _needs_rename_username(localpart)):
+                        continue
+                    display = self._get_displayname_admin(client, seeder_token, user_id)
+                    if display and not _needs_rename_display(display):
+                        continue
+                    new_name = _random_name(existing)
+                    if not new_name:
+                        continue
+                    if self._set_displayname_admin(client, seeder_token, user_id, new_name):
+                        renamed += 1
+                renamed += self._db_rename_numeric(existing)
+            finally:
+                self._mas_revoke_session(client, admin_token, seeder_session)
+
+        processed = renamed + pruned + skipped
+        summary = CommsSummary(processed, renamed, pruned, skipped)
+        logger.info(
+            "comms guest name sync finished",
+            extra={
+                "event": "comms_guest_name",
+                "status": "ok",
+                "processed": summary.processed,
+                "renamed": summary.renamed,
+                "pruned": summary.pruned,
+                "skipped": summary.skipped,
+            },
+        )
+        return {"status": "ok", **summary.__dict__}
 
     def run_pin_invite(self, wait: bool = True) -> dict[str, Any]:
-        if not settings.comms_namespace or not settings.comms_pin_invite_cronjob:
-            raise RuntimeError("comms pin invite job not configured")
-        return self._trigger(self._pin_invite_spawner, "pin-invite", wait)
+        if not settings.comms_seeder_password:
+            raise RuntimeError("comms seeder password missing")
+
+        with self._client() as client:
+            token = self._login(client, settings.comms_seeder_user, settings.comms_seeder_password)
+            room_id = self._resolve_alias(client, token, settings.comms_room_alias)
+            pinned = self._get_pinned(client, token, room_id)
+            for event_id in pinned:
+                event = self._get_event(client, token, room_id, event_id)
+                if event and (event.get("content") or {}).get("body") == settings.comms_pin_message:
+                    return {"status": "ok", "detail": "already pinned"}
+            event_id = self._send_message(client, token, room_id, settings.comms_pin_message)
+            if not event_id:
+                return {"status": "error", "detail": "pin event_id missing"}
+            self._pin_message(client, token, room_id, event_id)
+        return {"status": "ok", "detail": "pinned"}
 
     def run_reset_room(self, wait: bool = True) -> dict[str, Any]:
-        if not settings.comms_namespace or not settings.comms_reset_room_cronjob:
-            raise RuntimeError("comms reset room job not configured")
-        return self._trigger(self._reset_room_spawner, "reset-room", wait)
+        if not settings.comms_seeder_password:
+            raise RuntimeError("comms seeder password missing")
+
+        with self._client() as client:
+            token = self._login_with_retry(client, settings.comms_seeder_user, settings.comms_seeder_password)
+            old_room_id = self._resolve_alias(client, token, settings.comms_room_alias)
+            new_room_id = self._create_room(client, token, settings.comms_room_name)
+            self._set_room_state(client, token, new_room_id, "m.room.join_rules", {"join_rule": "public"})
+            self._set_room_state(client, token, new_room_id, "m.room.guest_access", {"guest_access": "can_join"})
+            self._set_room_state(
+                client,
+                token,
+                new_room_id,
+                "m.room.history_visibility",
+                {"history_visibility": "shared"},
+            )
+            self._set_room_state(client, token, new_room_id, "m.room.power_levels", self._power_levels())
+
+            self._delete_alias(client, token, settings.comms_room_alias)
+            self._put_alias(client, token, settings.comms_room_alias, new_room_id)
+            self._set_room_state(
+                client,
+                token,
+                new_room_id,
+                "m.room.canonical_alias",
+                {"alias": settings.comms_room_alias},
+            )
+            self._set_directory_visibility(client, token, new_room_id, "public")
+
+            bot_user_id = _canon_user(settings.comms_bot_user, settings.comms_server_name)
+            self._invite_user(client, token, new_room_id, bot_user_id)
+            for uid in self._list_joined_members(client, token, old_room_id):
+                if uid == _canon_user(settings.comms_seeder_user, settings.comms_server_name):
+                    continue
+                localpart = uid.split(":", 1)[0].lstrip("@")
+                if localpart.isdigit():
+                    continue
+                self._invite_user(client, token, new_room_id, uid)
+
+            event_id = self._send_message(client, token, new_room_id, settings.comms_pin_message)
+            if not event_id:
+                raise RuntimeError("pin message event_id missing")
+            self._set_room_state(client, token, new_room_id, "m.room.pinned_events", {"pinned": [event_id]})
+
+            self._set_directory_visibility(client, token, old_room_id, "private")
+            self._set_room_state(client, token, old_room_id, "m.room.join_rules", {"join_rule": "invite"})
+            self._set_room_state(client, token, old_room_id, "m.room.guest_access", {"guest_access": "forbidden"})
+            self._set_room_state(
+                client,
+                token,
+                old_room_id,
+                "m.room.tombstone",
+                {
+                    "body": "Othrys has been reset. Please join the new room.",
+                    "replacement_room": new_room_id,
+                },
+            )
+            self._send_message(
+                client,
+                token,
+                old_room_id,
+                "Othrys was reset. Join the new room at https://live.bstein.dev/#/room/#othrys:live.bstein.dev?action=join",
+            )
+
+        return {"status": "ok", "detail": f"old_room_id={old_room_id} new_room_id={new_room_id}"}
 
     def run_seed_room(self, wait: bool = True) -> dict[str, Any]:
-        if not settings.comms_namespace or not settings.comms_seed_room_cronjob:
-            raise RuntimeError("comms seed room job not configured")
-        return self._trigger(self._seed_room_spawner, "seed-room", wait)
+        if not settings.comms_seeder_password or not settings.comms_bot_password:
+            raise RuntimeError("comms seeder/bot password missing")
+
+        with self._client() as client:
+            token = self._login(client, settings.comms_seeder_user, settings.comms_seeder_password)
+            self._ensure_user(client, token, settings.comms_seeder_user, settings.comms_seeder_password, True)
+            self._ensure_user(client, token, settings.comms_bot_user, settings.comms_bot_password, False)
+            room_id = self._ensure_room(client, token)
+            self._join_user(client, token, room_id, _canon_user(settings.comms_bot_user, settings.comms_server_name))
+            self._join_all_locals(client, token, room_id)
+        return {"status": "ok", "detail": "room seeded"}
+
+    def _login(self, client: httpx.Client, user: str, password: str) -> str:
+        resp = client.post(
+            f"{settings.comms_auth_base}/_matrix/client/v3/login",
+            json={
+                "type": "m.login.password",
+                "identifier": {"type": "m.id.user", "user": _canon_user(user, settings.comms_server_name)},
+                "password": password,
+            },
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"login failed: {resp.status_code} {resp.text}")
+        payload = resp.json()
+        token = payload.get("access_token")
+        if not isinstance(token, str) or not token:
+            raise RuntimeError("login missing token")
+        return token
+
+    def _login_with_retry(self, client: httpx.Client, user: str, password: str) -> str:
+        last: Exception | None = None
+        for attempt in range(1, 6):
+            try:
+                return self._login(client, user, password)
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                time.sleep(attempt * 2)
+        raise RuntimeError(str(last) if last else "login failed")
+
+    def _get_pinned(self, client: httpx.Client, token: str, room_id: str) -> list[str]:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/state/m.room.pinned_events",
+            headers=_auth(token),
+        )
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        pinned = resp.json().get("pinned", [])
+        return [item for item in pinned if isinstance(item, str)]
+
+    def _get_event(self, client: httpx.Client, token: str, room_id: str, event_id: str) -> dict[str, Any] | None:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/event/{urllib.parse.quote(event_id)}",
+            headers=_auth(token),
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
+    def _send_message(self, client: httpx.Client, token: str, room_id: str, body: str) -> str:
+        resp = client.post(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/send/m.room.message",
+            headers=_auth(token),
+            json={"msgtype": "m.text", "body": body},
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        event_id = payload.get("event_id")
+        return event_id if isinstance(event_id, str) else ""
+
+    def _pin_message(self, client: httpx.Client, token: str, room_id: str, event_id: str) -> None:
+        resp = client.put(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/state/m.room.pinned_events",
+            headers=_auth(token),
+            json={"pinned": [event_id]},
+        )
+        resp.raise_for_status()
+
+    def _create_room(self, client: httpx.Client, token: str, name: str) -> str:
+        resp = client.post(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/createRoom",
+            headers=_auth(token),
+            json={"preset": "public_chat", "name": name, "room_version": "11"},
+        )
+        resp.raise_for_status()
+        return resp.json()["room_id"]
+
+    def _set_room_state(self, client: httpx.Client, token: str, room_id: str, ev_type: str, content: dict[str, Any]) -> None:
+        resp = client.put(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/state/{ev_type}",
+            headers=_auth(token),
+            json=content,
+        )
+        resp.raise_for_status()
+
+    def _set_directory_visibility(self, client: httpx.Client, token: str, room_id: str, visibility: str) -> None:
+        resp = client.put(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/directory/list/room/{urllib.parse.quote(room_id)}",
+            headers=_auth(token),
+            json={"visibility": visibility},
+        )
+        resp.raise_for_status()
+
+    def _delete_alias(self, client: httpx.Client, token: str, alias: str) -> None:
+        resp = client.delete(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{urllib.parse.quote(alias)}",
+            headers=_auth(token),
+        )
+        if resp.status_code in (200, 202, 404):
+            return
+        resp.raise_for_status()
+
+    def _put_alias(self, client: httpx.Client, token: str, alias: str, room_id: str) -> None:
+        resp = client.put(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{urllib.parse.quote(alias)}",
+            headers=_auth(token),
+            json={"room_id": room_id},
+        )
+        resp.raise_for_status()
+
+    def _list_joined_members(self, client: httpx.Client, token: str, room_id: str) -> list[str]:
+        resp = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/members?membership=join",
+            headers=_auth(token),
+        )
+        resp.raise_for_status()
+        members = []
+        for ev in resp.json().get("chunk", []) or []:
+            if ev.get("type") != "m.room.member":
+                continue
+            uid = ev.get("state_key")
+            if isinstance(uid, str) and uid.startswith("@"):
+                members.append(uid)
+        return members
+
+    def _invite_user(self, client: httpx.Client, token: str, room_id: str, user_id: str) -> None:
+        resp = client.post(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/invite",
+            headers=_auth(token),
+            json={"user_id": user_id},
+        )
+        if resp.status_code in (200, 202):
+            return
+        resp.raise_for_status()
+
+    def _power_levels(self) -> dict[str, Any]:
+        return {
+            "ban": 50,
+            "events": {
+                "m.room.avatar": 50,
+                "m.room.canonical_alias": 50,
+                "m.room.encryption": 100,
+                "m.room.history_visibility": 100,
+                "m.room.name": 50,
+                "m.room.power_levels": 100,
+                "m.room.server_acl": 100,
+                "m.room.tombstone": 100,
+            },
+            "events_default": 0,
+            "historical": 100,
+            "invite": 50,
+            "kick": 50,
+            "m.call.invite": 50,
+            "redact": 50,
+            "state_default": 50,
+            "users": { _canon_user(settings.comms_seeder_user, settings.comms_server_name): 100 },
+            "users_default": 0,
+        }
+
+    def _ensure_user(self, client: httpx.Client, token: str, localpart: str, password: str, admin: bool) -> None:
+        user_id = _canon_user(localpart, settings.comms_server_name)
+        url = f"{settings.comms_synapse_base}/_synapse/admin/v2/users/{urllib.parse.quote(user_id)}"
+        resp = client.get(url, headers=_auth(token))
+        if resp.status_code == 200:
+            return
+        payload = {"password": password, "admin": admin, "deactivated": False}
+        create = client.put(url, headers=_auth(token), json=payload)
+        if create.status_code not in (200, 201):
+            raise RuntimeError(f"create user {user_id} failed: {create.status_code} {create.text}")
+
+    def _ensure_room(self, client: httpx.Client, token: str) -> str:
+        alias = settings.comms_room_alias
+        alias_enc = urllib.parse.quote(alias)
+        exists = client.get(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{alias_enc}",
+            headers=_auth(token),
+        )
+        if exists.status_code == 200:
+            room_id = exists.json()["room_id"]
+        else:
+            create = client.post(
+                f"{settings.comms_synapse_base}/_matrix/client/v3/createRoom",
+                headers=_auth(token),
+                json={
+                    "preset": "public_chat",
+                    "name": settings.comms_room_name,
+                    "room_alias_name": alias.split(":", 1)[0].lstrip("#"),
+                    "initial_state": [],
+                    "power_level_content_override": {
+                        "events_default": 0,
+                        "users_default": 0,
+                        "state_default": 50,
+                    },
+                },
+            )
+            if create.status_code not in (200, 409):
+                raise RuntimeError(f"create room failed: {create.status_code} {create.text}")
+            exists = client.get(
+                f"{settings.comms_synapse_base}/_matrix/client/v3/directory/room/{alias_enc}",
+                headers=_auth(token),
+            )
+            room_id = exists.json()["room_id"]
+
+        state_events = [
+            ("m.room.join_rules", {"join_rule": "public"}),
+            ("m.room.guest_access", {"guest_access": "can_join"}),
+            ("m.room.history_visibility", {"history_visibility": "shared"}),
+            ("m.room.canonical_alias", {"alias": alias}),
+        ]
+        for ev_type, content in state_events:
+            client.put(
+                f"{settings.comms_synapse_base}/_matrix/client/v3/rooms/{room_id}/state/{ev_type}",
+                headers=_auth(token),
+                json=content,
+            )
+        client.put(
+            f"{settings.comms_synapse_base}/_matrix/client/v3/directory/list/room/{room_id}",
+            headers=_auth(token),
+            json={"visibility": "public"},
+        )
+        return room_id
+
+    def _join_user(self, client: httpx.Client, token: str, room_id: str, user_id: str) -> None:
+        client.post(
+            f"{settings.comms_synapse_base}/_synapse/admin/v1/join/{urllib.parse.quote(room_id)}",
+            headers=_auth(token),
+            json={"user_id": user_id},
+        )
+
+    def _join_all_locals(self, client: httpx.Client, token: str, room_id: str) -> None:
+        users: list[str] = []
+        from_token = None
+        while True:
+            url = f"{settings.comms_synapse_base}/_synapse/admin/v2/users?local=true&deactivated=false&limit=100"
+            if from_token:
+                url += f"&from={from_token}"
+            resp = client.get(url, headers=_auth(token))
+            payload = resp.json()
+            users.extend([u["name"] for u in payload.get("users", []) if isinstance(u, dict) and u.get("name")])
+            from_token = payload.get("next_token")
+            if not from_token:
+                break
+        for uid in users:
+            self._join_user(client, token, room_id, uid)
 
 
 comms = CommsService()

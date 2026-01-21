@@ -48,6 +48,13 @@ def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def delete_json(path: str) -> dict[str, Any]:
+    data = _k8s_request("DELETE", path)
+    if not isinstance(data, dict):
+        raise RuntimeError("unexpected kubernetes response")
+    return data
+
+
 def get_secret_value(namespace: str, name: str, key: str) -> str:
     data = get_json(f"/api/v1/namespaces/{namespace}/secrets/{name}")
     blob = data.get("data") if isinstance(data.get("data"), dict) else {}

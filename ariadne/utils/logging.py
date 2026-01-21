@@ -30,6 +30,7 @@ _STANDARD_ATTRS = {
     "processName",
     "relativeCreated",
     "stack_info",
+    "taskName",
     "thread",
     "threadName",
 }
@@ -48,6 +49,9 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
+        task_name = getattr(record, "taskName", None)
+        if task_name:
+            payload["taskName"] = task_name
 
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
@@ -56,8 +60,6 @@ class JsonFormatter(logging.Formatter):
 
         for key, value in record.__dict__.items():
             if key in _STANDARD_ATTRS or key in payload:
-                continue
-            if key == "taskName" and value is None:
                 continue
             payload[key] = value
 
@@ -70,11 +72,17 @@ _TASK_NAME: contextvars.ContextVar[str | None] = contextvars.ContextVar("ariadne
 
 class _ContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        task_value = getattr(record, "taskName", None)
+        task_value = getattr(record, "task", None)
+        if task_value and not getattr(record, "taskName", None):
+            record.taskName = task_value
+            return True
+
         if not task_value:
             task_name = _TASK_NAME.get()
             if task_name:
-                record.taskName = task_name
+                record.task = task_name
+                if not getattr(record, "taskName", None):
+                    record.taskName = task_name
         return True
 
 

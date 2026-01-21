@@ -201,11 +201,11 @@ def test_vaultwarden_email_for_user_missing_username(monkeypatch) -> None:
     assert vaultwarden_sync._vaultwarden_email_for_user({"username": " "}) == ""
 
 
-def test_vaultwarden_email_for_user_rejects_external_email(monkeypatch) -> None:
+def test_vaultwarden_email_for_user_defaults_mailu(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(mailu_domain="bstein.dev")
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
     user = {"username": "alice", "email": "alice@example.com", "attributes": {}}
-    assert vaultwarden_sync._vaultwarden_email_for_user(user) == ""
+    assert vaultwarden_sync._vaultwarden_email_for_user(user) == "alice@bstein.dev"
 
 
 def test_set_user_attribute_if_missing_skips_existing(monkeypatch) -> None:
@@ -368,7 +368,7 @@ def test_vaultwarden_sync_set_attribute_failure_on_error(monkeypatch) -> None:
     assert summary.failures == 1
 
 
-def test_vaultwarden_sync_skips_missing_email(monkeypatch) -> None:
+def test_vaultwarden_sync_defaults_mailu_email(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
@@ -381,6 +381,8 @@ def test_vaultwarden_sync_skips_missing_email(monkeypatch) -> None:
     )
     monkeypatch.setattr(vaultwarden_sync, "keycloak_admin", dummy)
     monkeypatch.setattr(vaultwarden_sync.mailu, "mailbox_exists", lambda email: True)
+    monkeypatch.setattr(vaultwarden_sync.vaultwarden, "invite_user", lambda email: VaultwardenInvite(True, "invited"))
 
     summary = vaultwarden_sync.run_vaultwarden_sync()
-    assert summary.skipped == 1
+    assert summary.processed == 1
+    assert summary.created_or_present == 1

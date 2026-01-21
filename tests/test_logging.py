@@ -90,7 +90,23 @@ def test_task_context_injects_task_name() -> None:
         args=(),
         exc_info=None,
     )
-    assert getattr(record, "taskName", None) in {None, ""}
+    assert getattr(record, "task", None) in {None, ""}
     with task_context("schedule.demo"):
         logging_module._ContextFilter().filter(record)
+    assert record.task == "schedule.demo"
     assert record.taskName == "schedule.demo"
+
+
+def test_task_field_sets_task_name() -> None:
+    record = logging.LogRecord(
+        name="ariadne.test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=60,
+        msg="hello",
+        args=(),
+        exc_info=None,
+    )
+    record.task = "schedule.manual"
+    logging_module._ContextFilter().filter(record)
+    assert record.taskName == "schedule.manual"
