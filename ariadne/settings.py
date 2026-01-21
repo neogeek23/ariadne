@@ -34,6 +34,7 @@ class Settings:
     app_name: str
     bind_host: str
     bind_port: int
+    ariadne_database_url: str
     portal_database_url: str
     portal_public_base_url: str
     log_level: str
@@ -473,11 +474,15 @@ class Settings:
         schedule_cfg = cls._schedule_config()
         opensearch_cfg = cls._opensearch_config()
 
+        portal_db = _env("PORTAL_DATABASE_URL", "")
+        ariadne_db = _env("ARIADNE_DATABASE_URL", portal_db)
+
         return cls(
             app_name=_env("ARIADNE_APP_NAME", "ariadne"),
             bind_host=_env("ARIADNE_BIND_HOST", "0.0.0.0"),
             bind_port=_env_int("ARIADNE_BIND_PORT", 8080),
-            portal_database_url=_env("ARIADNE_DATABASE_URL", _env("PORTAL_DATABASE_URL", "")),
+            ariadne_database_url=ariadne_db,
+            portal_database_url=portal_db,
             portal_public_base_url=_env("PORTAL_PUBLIC_BASE_URL", "https://bstein.dev").rstrip("/"),
             log_level=_env("ARIADNE_LOG_LEVEL", "INFO"),
             provision_poll_interval_sec=_env_float("ARIADNE_PROVISION_POLL_INTERVAL_SEC", 5.0),

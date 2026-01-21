@@ -60,9 +60,10 @@ class PasswordResetRequest:
     updated_attr: str
     error_hint: str
 
-db = Database(settings.portal_database_url)
-storage = Storage(db)
-provisioning = ProvisioningManager(db, storage)
+portal_db = Database(settings.portal_database_url)
+ariadne_db = Database(settings.ariadne_database_url)
+storage = Storage(ariadne_db)
+provisioning = ProvisioningManager(portal_db, storage)
 scheduler = CronScheduler(storage, settings.schedule_tick_sec)
 
 
@@ -228,7 +229,8 @@ def _run_password_reset(request: PasswordResetRequest) -> JSONResponse:
 
 @app.on_event("startup")
 def _startup() -> None:
-    db.ensure_schema()
+    ariadne_db.ensure_schema(include_access_requests=False)
+    portal_db.ensure_schema(include_ariadne_tables=False)
     provisioning.start()
 
     scheduler.add_task("schedule.mailu_sync", settings.mailu_sync_cron, lambda: mailu.sync("ariadne_schedule"))
@@ -346,7 +348,8 @@ def _startup() -> None:
 def _shutdown() -> None:
     scheduler.stop()
     provisioning.stop()
-    db.close()
+    portal_db.close()
+    ariadne_db.close()
     logger.info("ariadne stopped", extra={"event": "shutdown"})
 
 
@@ -474,7 +477,7 @@ async def approve_access_request(
 
         decided_by = ctx.username or ""
         try:
-            row = db.fetchone(
+            row = portal_db.fetchone(
                 """
                 UPDATE access_requests
                 SET status = 'approved',
@@ -550,7 +553,7 @@ async def deny_access_request(
         decided_by = ctx.username or ""
 
         try:
-            row = db.fetchone(
+            row = portal_db.fetchone(
                 """
                 UPDATE access_requests
                 SET status = 'denied',

@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 class Database:
     def __init__(self, dsn: str, pool_size: int = 5) -> None:
         if not dsn:
-            raise RuntimeError("PORTAL_DATABASE_URL is required")
+            raise RuntimeError("database URL is required")
         self._pool = ConnectionPool(conninfo=dsn, max_size=pool_size)
 
     @contextmanager
@@ -24,28 +24,37 @@ class Database:
             conn.row_factory = psycopg.rows.dict_row
             yield conn
 
-    def ensure_schema(self, lock_timeout_sec: int = 5, statement_timeout_sec: int = 30) -> None:
+    def ensure_schema(
+        self,
+        lock_timeout_sec: int = 5,
+        statement_timeout_sec: int = 30,
+        *,
+        include_ariadne_tables: bool = True,
+        include_access_requests: bool = True,
+    ) -> None:
         with self.connection() as conn:
             try:
                 conn.execute(f"SET lock_timeout = '{lock_timeout_sec}s'")
                 conn.execute(f"SET statement_timeout = '{statement_timeout_sec}s'")
             except Exception:
                 pass
-            for stmt in ARIADNE_TABLES_SQL:
-                try:
-                    conn.execute(stmt)
-                except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled) as exc:
-                    logger.warning("schema ensure skipped due to lock timeout: %s", exc)
-                    return
-            for stmt in ARIADNE_ACCESS_REQUEST_ALTER:
-                try:
-                    conn.execute(stmt)
-                except psycopg.errors.UndefinedTable:
-                    logger.info("access_requests table missing; skipping alter")
-                    continue
-                except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled) as exc:
-                    logger.warning("schema ensure skipped due to lock timeout: %s", exc)
-                    return
+            if include_ariadne_tables:
+                for stmt in ARIADNE_TABLES_SQL:
+                    try:
+                        conn.execute(stmt)
+                    except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled) as exc:
+                        logger.warning("schema ensure skipped due to lock timeout: %s", exc)
+                        return
+            if include_access_requests:
+                for stmt in ARIADNE_ACCESS_REQUEST_ALTER:
+                    try:
+                        conn.execute(stmt)
+                    except psycopg.errors.UndefinedTable:
+                        logger.info("access_requests table missing; skipping alter")
+                        continue
+                    except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled) as exc:
+                        logger.warning("schema ensure skipped due to lock timeout: %s", exc)
+                        return
 
     def fetchone(self, query: str, params: Iterable[Any] | None = None) -> dict[str, Any] | None:
         with self.connection() as conn:

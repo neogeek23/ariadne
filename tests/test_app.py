@@ -15,12 +15,14 @@ import ariadne.app as app_module
 
 def _client(monkeypatch, ctx: AuthContext) -> TestClient:
     monkeypatch.setattr(app_module.authenticator, "authenticate", lambda token: ctx)
-    monkeypatch.setattr(app_module.db, "ensure_schema", lambda: None)
+    monkeypatch.setattr(app_module.portal_db, "ensure_schema", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.ariadne_db, "ensure_schema", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.provisioning, "start", lambda: None)
     monkeypatch.setattr(app_module.scheduler, "start", lambda: None)
     monkeypatch.setattr(app_module.provisioning, "stop", lambda: None)
     monkeypatch.setattr(app_module.scheduler, "stop", lambda: None)
-    monkeypatch.setattr(app_module.db, "close", lambda: None)
+    monkeypatch.setattr(app_module.portal_db, "close", lambda: None)
+    monkeypatch.setattr(app_module.ariadne_db, "close", lambda: None)
     monkeypatch.setattr(app_module.storage, "record_event", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.storage, "record_task_run", lambda *args, **kwargs: None)
     return TestClient(app_module.app)
@@ -35,13 +37,15 @@ def test_health_ok(monkeypatch) -> None:
 
 
 def test_startup_and_shutdown(monkeypatch) -> None:
-    monkeypatch.setattr(app_module.db, "ensure_schema", lambda: None)
+    monkeypatch.setattr(app_module.portal_db, "ensure_schema", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.ariadne_db, "ensure_schema", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.provisioning, "start", lambda: None)
     monkeypatch.setattr(app_module.scheduler, "add_task", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.scheduler, "start", lambda: None)
     monkeypatch.setattr(app_module.scheduler, "stop", lambda: None)
     monkeypatch.setattr(app_module.provisioning, "stop", lambda: None)
-    monkeypatch.setattr(app_module.db, "close", lambda: None)
+    monkeypatch.setattr(app_module.portal_db, "close", lambda: None)
+    monkeypatch.setattr(app_module.ariadne_db, "close", lambda: None)
 
     app_module._startup()
     app_module._shutdown()
@@ -290,7 +294,7 @@ def test_access_request_approve(monkeypatch) -> None:
         captured["flags"] = params[1]
         return {"request_code": "REQ1"}
 
-    monkeypatch.setattr(app_module.db, "fetchone", fake_fetchone)
+    monkeypatch.setattr(app_module.portal_db, "fetchone", fake_fetchone)
     monkeypatch.setattr(app_module.provisioning, "provision_access_request", lambda code: None)
     monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
     monkeypatch.setattr(app_module.keycloak_admin, "list_group_names", lambda **kwargs: ["demo"])
@@ -308,7 +312,7 @@ def test_access_request_approve(monkeypatch) -> None:
 def test_access_request_approve_bad_json(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: {"request_code": "REQ1"})
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *args, **kwargs: {"request_code": "REQ1"})
 
     resp = client.post(
         "/api/admin/access/requests/alice/approve",
@@ -321,7 +325,11 @@ def test_access_request_approve_bad_json(monkeypatch) -> None:
 def test_access_request_approve_db_error(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")))
+    monkeypatch.setattr(
+        app_module.portal_db,
+        "fetchone",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")),
+    )
 
     resp = client.post(
         "/api/admin/access/requests/alice/approve",
@@ -335,7 +343,7 @@ def test_access_request_approve_skipped(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
 
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *args, **kwargs: None)
 
     resp = client.post(
         "/api/admin/access/requests/alice/approve",
@@ -350,7 +358,7 @@ def test_access_request_deny(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
 
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: {"request_code": "REQ2"})
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *args, **kwargs: {"request_code": "REQ2"})
 
     resp = client.post(
         "/api/admin/access/requests/alice/deny",
@@ -364,7 +372,11 @@ def test_access_request_deny(monkeypatch) -> None:
 def test_access_request_deny_db_error(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")))
+    monkeypatch.setattr(
+        app_module.portal_db,
+        "fetchone",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")),
+    )
 
     resp = client.post(
         "/api/admin/access/requests/alice/deny",
@@ -377,7 +389,7 @@ def test_access_request_deny_db_error(monkeypatch) -> None:
 def test_access_request_deny_skipped(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *args, **kwargs: None)
 
     resp = client.post(
         "/api/admin/access/requests/alice/deny",
@@ -504,7 +516,7 @@ def test_require_account_access_allows_when_disabled(monkeypatch) -> None:
 def test_access_request_deny_bad_json(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
-    monkeypatch.setattr(app_module.db, "fetchone", lambda *args, **kwargs: {"request_code": "REQ2"})
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *args, **kwargs: {"request_code": "REQ2"})
 
     resp = client.post(
         "/api/admin/access/requests/alice/deny",
