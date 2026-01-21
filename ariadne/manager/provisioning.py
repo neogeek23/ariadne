@@ -44,6 +44,8 @@ class ProvisionOutcome:
 class RequestContext:
     request_code: str
     username: str
+    first_name: str
+    last_name: str
     contact_email: str
     email_verified_at: datetime | None
     status: str
@@ -123,6 +125,8 @@ class ProvisioningManager:
         row = conn.execute(
             """
             SELECT username,
+                   first_name,
+                   last_name,
                    contact_email,
                    email_verified_at,
                    status,
@@ -142,6 +146,8 @@ class ProvisioningManager:
         return RequestContext(
             request_code=request_code,
             username=username,
+            first_name=str(row.get("first_name") or ""),
+            last_name=str(row.get("last_name") or ""),
             contact_email=str(row.get("contact_email") or ""),
             email_verified_at=row.get("email_verified_at"),
             status=str(row.get("status") or ""),
@@ -450,8 +456,15 @@ class ProvisioningManager:
         if existing_email_user and (existing_email_user.get("username") or "") != username:
             raise RuntimeError("email is already associated with an existing Atlas account")
 
-    def _new_user_payload(self, username: str, email: str, mailu_email: str) -> dict[str, Any]:
-        return {
+    def _new_user_payload(
+        self,
+        username: str,
+        email: str,
+        mailu_email: str,
+        first_name: str,
+        last_name: str,
+    ) -> dict[str, Any]:
+        payload = {
             "username": username,
             "enabled": True,
             "email": email,
@@ -462,6 +475,13 @@ class ProvisioningManager:
                 MAILU_ENABLED_ATTR: ["true"],
             },
         }
+        if first_name:
+            payload["firstName"] = first_name
+        if last_name:
+            payload["lastName"] = last_name
+        else:
+            payload["lastName"] = username
+        return payload
 
     def _create_or_fetch_user(self, ctx: RequestContext) -> dict[str, Any]:
         user = keycloak_admin.find_user(ctx.username)
@@ -469,7 +489,7 @@ class ProvisioningManager:
             return user
         email = self._require_verified_email(ctx)
         self._ensure_email_unused(email, ctx.username)
-        payload = self._new_user_payload(ctx.username, email, ctx.mailu_email)
+        payload = self._new_user_payload(ctx.username, email, ctx.mailu_email, ctx.first_name, ctx.last_name)
         try:
             created_id = keycloak_admin.create_user(payload)
             return keycloak_admin.get_user(created_id)

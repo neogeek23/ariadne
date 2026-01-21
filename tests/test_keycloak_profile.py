@@ -15,7 +15,7 @@ def test_profile_sync_removes_required_actions(monkeypatch) -> None:
         "enabled": True,
         "email": "alice@example.com",
         "emailVerified": True,
-        "firstName": "Alice",
+        "firstName": "",
         "lastName": "Atlas",
         "requiredActions": ["UPDATE_PROFILE", "VERIFY_EMAIL"],
     }
@@ -44,7 +44,7 @@ def test_profile_sync_skips_incomplete(monkeypatch) -> None:
         "enabled": True,
         "email": "bob@example.com",
         "emailVerified": True,
-        "firstName": "",
+        "firstName": "Bob",
         "lastName": "",
         "requiredActions": ["UPDATE_PROFILE"],
     }

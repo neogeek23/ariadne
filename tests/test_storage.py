@@ -37,6 +37,8 @@ def test_row_to_request_flags() -> None:
     row = {
         "request_code": "abc",
         "username": "alice",
+        "first_name": "Alice",
+        "last_name": "Atlas",
         "contact_email": "a@example.com",
         "status": "pending",
         "email_verified_at": None,
@@ -57,6 +59,8 @@ def test_access_requests_use_portal_db() -> None:
     portal_row = {
         "request_code": "req",
         "username": "alice",
+        "first_name": "Alice",
+        "last_name": "Atlas",
         "contact_email": "a@example.com",
         "status": "pending",
         "email_verified_at": None,

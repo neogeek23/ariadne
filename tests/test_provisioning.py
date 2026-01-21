@@ -209,6 +209,8 @@ def test_provisioning_creates_user_and_password(monkeypatch) -> None:
 
     row = {
         "username": "alice",
+        "first_name": "Alice",
+        "last_name": "Atlas",
         "contact_email": "alice@example.com",
         "email_verified_at": datetime.now(timezone.utc),
         "status": "approved",
@@ -225,6 +227,8 @@ def test_provisioning_creates_user_and_password(monkeypatch) -> None:
 
     assert outcome.status == "awaiting_onboarding"
     assert admin.created_payload is not None
+    assert admin.created_payload.get("firstName") == "Alice"
+    assert admin.created_payload.get("lastName") == "Atlas"
     assert admin.reset_calls
 
 

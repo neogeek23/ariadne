@@ -49,4 +49,6 @@ ARIADNE_ACCESS_REQUEST_ALTER = [
     "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS approval_flags TEXT[]",
     "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS approval_note TEXT",
     "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS denial_note TEXT",
+    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS first_name TEXT",
+    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS last_name TEXT",
 ]

@@ -23,10 +23,9 @@ class ProfileSyncSummary:
 
 def _profile_complete(user: dict[str, Any]) -> bool:
     email = user.get("email") if isinstance(user.get("email"), str) else ""
-    first_name = user.get("firstName") if isinstance(user.get("firstName"), str) else ""
     last_name = user.get("lastName") if isinstance(user.get("lastName"), str) else ""
     email_verified = bool(user.get("emailVerified"))
-    return bool(email.strip() and first_name.strip() and last_name.strip() and email_verified)
+    return bool(email.strip() and last_name.strip() and email_verified)
 
 
 def run_profile_sync() -> ProfileSyncSummary:

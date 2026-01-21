@@ -25,6 +25,8 @@ REQUIRED_TASKS = (
 class AccessRequest:
     request_code: str
     username: str
+    first_name: str
+    last_name: str
     contact_email: str
     status: str
     email_verified_at: datetime | None
@@ -113,8 +115,8 @@ class Storage:
         row = self._portal_db.fetchone(
             """
             SELECT request_code, username, contact_email, status, email_verified_at,
-                   initial_password, initial_password_revealed_at, provision_attempted_at,
-                   approval_flags, approval_note, denial_note
+                   first_name, last_name, initial_password, initial_password_revealed_at,
+                   provision_attempted_at, approval_flags, approval_note, denial_note
             FROM access_requests
             WHERE request_code = %s
             """,
@@ -128,8 +130,8 @@ class Storage:
         row = self._portal_db.fetchone(
             """
             SELECT request_code, username, contact_email, status, email_verified_at,
-                   initial_password, initial_password_revealed_at, provision_attempted_at,
-                   approval_flags, approval_note, denial_note
+                   first_name, last_name, initial_password, initial_password_revealed_at,
+                   provision_attempted_at, approval_flags, approval_note, denial_note
             FROM access_requests
             WHERE username = %s
             ORDER BY created_at DESC
@@ -144,7 +146,7 @@ class Storage:
     def list_pending_requests(self) -> list[dict[str, Any]]:
         return self._portal_db.fetchall(
             """
-            SELECT request_code, username, contact_email, note, status, created_at
+            SELECT request_code, username, contact_email, first_name, last_name, note, status, created_at
             FROM access_requests
             WHERE status = 'pending'
             ORDER BY created_at ASC
@@ -156,8 +158,8 @@ class Storage:
         rows = self._portal_db.fetchall(
             """
             SELECT request_code, username, contact_email, status, email_verified_at,
-                   initial_password, initial_password_revealed_at, provision_attempted_at,
-                   approval_flags, approval_note, denial_note
+                   first_name, last_name, initial_password, initial_password_revealed_at,
+                   provision_attempted_at, approval_flags, approval_note, denial_note
             FROM access_requests
             WHERE status IN ('approved', 'accounts_building')
             ORDER BY created_at ASC
@@ -351,6 +353,8 @@ class Storage:
         return AccessRequest(
             request_code=str(row.get("request_code") or ""),
             username=str(row.get("username") or ""),
+            first_name=str(row.get("first_name") or ""),
+            last_name=str(row.get("last_name") or ""),
             contact_email=str(row.get("contact_email") or ""),
             status=str(row.get("status") or ""),
             email_verified_at=row.get("email_verified_at"),

@@ -384,6 +384,8 @@ def list_access_requests(ctx: AuthContext = Depends(_require_auth)) -> JSONRespo
                 "id": row.get("request_code"),
                 "username": row.get("username"),
                 "email": row.get("contact_email") or "",
+                "first_name": row.get("first_name") or "",
+                "last_name": row.get("last_name") or "",
                 "request_code": row.get("request_code"),
                 "created_at": created_at.isoformat() if isinstance(created_at, datetime) else "",
                 "note": row.get("note") or "",
