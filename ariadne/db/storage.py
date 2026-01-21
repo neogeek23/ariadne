@@ -60,8 +60,9 @@ class ScheduleState:
 
 
 class Storage:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, portal_db: Database | None = None) -> None:
         self._db = db
+        self._portal_db = portal_db or db
 
     def ensure_task_rows(self, request_code: str, tasks: Iterable[str]) -> None:
         tasks_list = list(tasks)
@@ -109,7 +110,7 @@ class Storage:
         return True
 
     def fetch_access_request(self, request_code: str) -> AccessRequest | None:
-        row = self._db.fetchone(
+        row = self._portal_db.fetchone(
             """
             SELECT request_code, username, contact_email, status, email_verified_at,
                    initial_password, initial_password_revealed_at, provision_attempted_at,
@@ -124,7 +125,7 @@ class Storage:
         return self._row_to_request(row)
 
     def find_access_request_by_username(self, username: str) -> AccessRequest | None:
-        row = self._db.fetchone(
+        row = self._portal_db.fetchone(
             """
             SELECT request_code, username, contact_email, status, email_verified_at,
                    initial_password, initial_password_revealed_at, provision_attempted_at,
@@ -141,7 +142,7 @@ class Storage:
         return self._row_to_request(row)
 
     def list_pending_requests(self) -> list[dict[str, Any]]:
-        return self._db.fetchall(
+        return self._portal_db.fetchall(
             """
             SELECT request_code, username, contact_email, note, status, created_at
             FROM access_requests
@@ -152,7 +153,7 @@ class Storage:
         )
 
     def list_provision_candidates(self) -> list[AccessRequest]:
-        rows = self._db.fetchall(
+        rows = self._portal_db.fetchall(
             """
             SELECT request_code, username, contact_email, status, email_verified_at,
                    initial_password, initial_password_revealed_at, provision_attempted_at,
@@ -166,19 +167,19 @@ class Storage:
         return [self._row_to_request(row) for row in rows]
 
     def update_status(self, request_code: str, status: str) -> None:
-        self._db.execute(
+        self._portal_db.execute(
             "UPDATE access_requests SET status = %s WHERE request_code = %s",
             (status, request_code),
         )
 
     def mark_provision_attempted(self, request_code: str) -> None:
-        self._db.execute(
+        self._portal_db.execute(
             "UPDATE access_requests SET provision_attempted_at = NOW() WHERE request_code = %s",
             (request_code,),
         )
 
     def set_initial_password(self, request_code: str, password: str) -> None:
-        self._db.execute(
+        self._portal_db.execute(
             """
             UPDATE access_requests
             SET initial_password = %s
@@ -188,7 +189,7 @@ class Storage:
         )
 
     def mark_welcome_sent(self, request_code: str) -> None:
-        self._db.execute(
+        self._portal_db.execute(
             """
             UPDATE access_requests
             SET welcome_email_sent_at = NOW()
@@ -198,7 +199,7 @@ class Storage:
         )
 
     def update_approval(self, request_code: str, status: str, decided_by: str, flags: list[str], note: str | None) -> None:
-        self._db.execute(
+        self._portal_db.execute(
             """
             UPDATE access_requests
             SET status = %s,

@@ -389,6 +389,68 @@ def test_mailu_sync_updates_attrs(monkeypatch) -> None:
     assert "mailu_email" in updates[0][1]["attributes"]
 
 
+def test_mailu_sync_rotates_long_password(monkeypatch) -> None:
+    long_password = "x" * 100
+    dummy_settings = types.SimpleNamespace(
+        mailu_domain="bstein.dev",
+        mailu_db_host="localhost",
+        mailu_db_port=5432,
+        mailu_db_name="mailu",
+        mailu_db_user="mailu",
+        mailu_db_password="secret",
+        mailu_default_quota=20000000000,
+        mailu_system_users=[],
+        mailu_system_password="",
+    )
+    monkeypatch.setattr("ariadne.services.mailu.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.mailu.keycloak_admin.ready", lambda: True)
+    monkeypatch.setattr(
+        "ariadne.services.mailu.keycloak_admin.iter_users",
+        lambda *args, **kwargs: [
+            {
+                "id": "1",
+                "username": "alice",
+                "enabled": True,
+                "email": "alice@example.com",
+                "attributes": {"mailu_app_password": [long_password]},
+                "firstName": "Alice",
+                "lastName": "Example",
+            }
+        ],
+    )
+    monkeypatch.setattr("ariadne.services.mailu.random_password", lambda *_args, **_kwargs: "short-pass-123")
+
+    updates: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "ariadne.services.mailu.keycloak_admin.update_user_safe",
+        lambda user_id, payload: updates.append((user_id, payload)),
+    )
+
+    mailbox_calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        "ariadne.services.mailu.MailuService._ensure_mailbox",
+        lambda self, _conn, email, password, display: mailbox_calls.append((email, password, display)) or True,
+    )
+
+    class DummyConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr("ariadne.services.mailu.psycopg.connect", lambda *args, **kwargs: DummyConn())
+
+    svc = MailuService()
+    summary = svc.sync("provision", force=True)
+
+    assert summary.processed == 1
+    assert updates
+    attrs = updates[0][1]["attributes"]
+    assert attrs["mailu_app_password"] == ["short-pass-123"]
+    assert mailbox_calls
+    assert mailbox_calls[0][1] == "short-pass-123"
+
 def test_mailu_sync_skips_disabled(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
         mailu_domain="bstein.dev",

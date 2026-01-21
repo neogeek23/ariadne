@@ -95,6 +95,10 @@ def _domain_matches(email: str) -> bool:
     return email.lower().endswith(f"@{settings.mailu_domain.lower()}")
 
 
+def _password_too_long(password: str) -> bool:
+    return len(password.encode("utf-8")) > 72
+
+
 class MailuService:
     def __init__(self) -> None:
         self._db_config = {
@@ -163,6 +167,7 @@ class MailuService:
 
     def _prepare_updates(
         self,
+        username: str,
         attrs: dict[str, Any],
         mailu_email: str,
     ) -> tuple[bool, dict[str, list[str]], str]:
@@ -176,6 +181,18 @@ class MailuService:
         if not app_password:
             app_password = random_password(24)
             updates[MAILU_APP_PASSWORD_ATTR] = [app_password]
+        elif _password_too_long(app_password):
+            app_password = random_password(24)
+            updates[MAILU_APP_PASSWORD_ATTR] = [app_password]
+            logger.info(
+                "mailu app password rotated",
+                extra={
+                    "event": "mailu_sync",
+                    "status": "updated",
+                    "detail": "app password exceeded bcrypt limit",
+                    "username": username,
+                },
+            )
 
         return enabled, updates, app_password
 
@@ -212,7 +229,7 @@ class MailuService:
             attrs,
             user.get("email") if isinstance(user.get("email"), str) else "",
         )
-        enabled, updates, app_password = self._prepare_updates(attrs, mailu_email)
+        enabled, updates, app_password = self._prepare_updates(username, attrs, mailu_email)
 
         if not enabled:
             return MailuUserSyncResult(skipped=1)
@@ -247,6 +264,8 @@ class MailuService:
             return False
         if not _domain_matches(email):
             return False
+        if _password_too_long(password):
+            raise ValueError("mailu password exceeds bcrypt limit")
 
         localpart, domain = email.split("@", 1)
         hashed = bcrypt_sha256.hash(password)
@@ -296,6 +315,12 @@ class MailuService:
             logger.info(
                 "mailu system users configured but password missing",
                 extra={"event": "mailu_sync", "status": "error", "detail": "system password missing"},
+            )
+            return 0
+        if _password_too_long(settings.mailu_system_password):
+            logger.info(
+                "mailu system password too long",
+                extra={"event": "mailu_sync", "status": "error", "detail": "system password exceeds bcrypt limit"},
             )
             return 0
 

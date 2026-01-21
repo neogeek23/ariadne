@@ -62,7 +62,7 @@ class PasswordResetRequest:
 
 portal_db = Database(settings.portal_database_url)
 ariadne_db = Database(settings.ariadne_database_url)
-storage = Storage(ariadne_db)
+storage = Storage(ariadne_db, portal_db)
 provisioning = ProvisioningManager(portal_db, storage)
 scheduler = CronScheduler(storage, settings.schedule_tick_sec)
 

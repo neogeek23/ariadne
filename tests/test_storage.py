@@ -53,6 +53,33 @@ def test_row_to_request_flags() -> None:
     assert req.approval_flags == ["demo", "1", "test"]
 
 
+def test_access_requests_use_portal_db() -> None:
+    portal_row = {
+        "request_code": "req",
+        "username": "alice",
+        "contact_email": "a@example.com",
+        "status": "pending",
+        "email_verified_at": None,
+        "initial_password": None,
+        "initial_password_revealed_at": None,
+        "provision_attempted_at": None,
+        "approval_flags": [],
+        "approval_note": None,
+        "denial_note": None,
+    }
+    db = DummyDB()
+    portal = DummyDB(row=portal_row)
+    portal.rows = [{"request_code": "req"}]
+    storage = Storage(db, portal)
+
+    rows = storage.list_pending_requests()
+    assert rows == portal.rows
+
+    req = storage.fetch_access_request("req")
+    assert req is not None
+    assert req.request_code == "req"
+
+
 def test_record_event_serializes_dict() -> None:
     db = DummyDB()
     storage = Storage(db)
