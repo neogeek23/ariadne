@@ -150,6 +150,27 @@ def _cooldown_active(status: str, synced_ts: float | None) -> bool:
     return time.time() - synced_ts < settings.vaultwarden_retry_cooldown_sec
 
 
+def _has_pending_failures(users: list[dict[str, Any]]) -> bool:
+    for user in users:
+        username = (user.get("username") if isinstance(user.get("username"), str) else "") or ""
+        username = username.strip()
+        if not username or user.get("enabled") is False:
+            continue
+        if user.get("serviceAccountClientId") or username.startswith("service-account-"):
+            continue
+        attrs = user.get("attributes") if isinstance(user.get("attributes"), dict) else {}
+        status = _extract_attr(attrs, VAULTWARDEN_STATUS_ATTR)
+        synced_at = _extract_attr(attrs, VAULTWARDEN_SYNCED_AT_ATTR)
+        synced_ts = _parse_synced_at(synced_at)
+        if not status:
+            return True
+        if status in {"invited", "already_present"} and not synced_at:
+            return True
+        if status in {"error", "rate_limited"} and not _cooldown_active(status, synced_ts):
+            return True
+    return False
+
+
 def _set_sync_status(username: str, status: str) -> None:
     try:
         _set_user_attribute(username, VAULTWARDEN_STATUS_ATTR, status)
@@ -234,7 +255,15 @@ def run_vaultwarden_sync() -> VaultwardenSyncSummary:
         )
         return summary
 
-    users = keycloak_admin.iter_users(page_size=200, brief=False)
+    users = list(keycloak_admin.iter_users(page_size=200, brief=False))
+    if not _has_pending_failures(users):
+        summary = counters.summary(detail="no pending failures")
+        logger.info(
+            "vaultwarden sync skipped",
+            extra={"event": "vaultwarden_sync", "status": "skip", "detail": summary.detail},
+        )
+        return summary
+
     for user in users:
         status, ok = _sync_user(user, counters)
         if status is None:

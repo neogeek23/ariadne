@@ -39,6 +39,32 @@ def test_vaultwarden_sync_requires_admin(monkeypatch) -> None:
     assert summary.detail == "keycloak admin not configured"
 
 
+def test_vaultwarden_sync_skips_without_pending_failures(monkeypatch) -> None:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dummy = DummyAdmin(
+        users=[
+            {
+                "id": "1",
+                "username": "alice",
+                "enabled": True,
+                "attributes": {"vaultwarden_status": ["invited"], "vaultwarden_synced_at": [now]},
+            }
+        ],
+        attrs={
+            "1": {
+                "id": "1",
+                "username": "alice",
+                "attributes": {"vaultwarden_status": ["invited"], "vaultwarden_synced_at": [now]},
+            }
+        },
+    )
+    monkeypatch.setattr(vaultwarden_sync, "keycloak_admin", dummy)
+
+    summary = vaultwarden_sync.run_vaultwarden_sync()
+    assert summary.detail == "no pending failures"
+    assert summary.processed == 0
+
+
 def test_vaultwarden_sync_skips_when_missing_mailbox(monkeypatch) -> None:
     dummy = DummyAdmin(
         users=[{"id": "1", "username": "alice", "enabled": True, "attributes": {"mailu_email": ["alice@bstein.dev"]}}],
@@ -103,7 +129,7 @@ def test_vaultwarden_sync_respects_retry_cooldown(monkeypatch) -> None:
     monkeypatch.setattr(vaultwarden_sync.mailu, "mailbox_exists", lambda email: True)
 
     summary = vaultwarden_sync.run_vaultwarden_sync()
-    assert summary.skipped == 1
+    assert summary.detail == "no pending failures"
 
 
 def test_vaultwarden_sync_bails_after_failures(monkeypatch) -> None:
@@ -271,7 +297,7 @@ def test_vaultwarden_sync_skips_disabled_and_service_accounts(monkeypatch) -> No
     monkeypatch.setattr(vaultwarden_sync, "keycloak_admin", dummy)
 
     summary = vaultwarden_sync.run_vaultwarden_sync()
-    assert summary.skipped == 3
+    assert summary.detail == "no pending failures"
 
 
 def test_vaultwarden_sync_get_user_failure(monkeypatch) -> None:
