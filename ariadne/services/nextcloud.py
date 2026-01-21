@@ -105,23 +105,35 @@ class NextcloudService:
             settings.nextcloud_container,
         )
 
-    def _occ(self, args: list[str]) -> str:
-        command = ["runuser", "-u", "www-data", "--", "php", "/var/www/html/occ", *args]
-        result = self._executor.exec(
-            command,
+    def _exec_with_fallback(self, primary: list[str], fallback: list[str]) -> ExecResult:
+        try:
+            return self._executor.exec(
+                primary,
+                timeout_sec=settings.nextcloud_exec_timeout_sec,
+                check=True,
+            )
+        except ExecError as exc:
+            if "runuser: may not be used by non-root users" not in str(exc):
+                raise
+        return self._executor.exec(
+            fallback,
             timeout_sec=settings.nextcloud_exec_timeout_sec,
             check=True,
         )
+
+    def _occ(self, args: list[str]) -> str:
+        command = ["runuser", "-u", "www-data", "--", "php", "/var/www/html/occ", *args]
+        fallback = ["php", "/var/www/html/occ", *args]
+        result = self._exec_with_fallback(command, fallback)
         return result.stdout
 
     def run_cron(self) -> dict[str, Any]:
         if not settings.nextcloud_namespace:
             raise RuntimeError("nextcloud cron not configured")
         try:
-            self._executor.exec(
+            self._exec_with_fallback(
                 ["runuser", "-u", "www-data", "--", "php", "-f", "/var/www/html/cron.php"],
-                timeout_sec=settings.nextcloud_exec_timeout_sec,
-                check=True,
+                ["php", "-f", "/var/www/html/cron.php"],
             )
         except (ExecError, PodSelectionError, TimeoutError) as exc:
             return {"status": "error", "detail": str(exc)}
