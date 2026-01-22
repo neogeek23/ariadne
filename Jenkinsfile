@@ -13,6 +13,8 @@ spec:
   nodeSelector:
     kubernetes.io/arch: arm64
     node-role.kubernetes.io/worker: "true"
+  imagePullSecrets:
+    - name: harbor-bstein-robot
   containers:
     - name: dind
       image: docker:27-dind
@@ -47,7 +49,7 @@ spec:
         - name: harbor-config
           mountPath: /docker-config
     - name: tester
-      image: python:3.12-slim
+      image: registry.bstein.dev/bstein/ariadne-ci:py312
       command: ["cat"]
       tty: true
       volumeMounts:
@@ -99,7 +101,6 @@ spec:
         container('tester') {
           sh(script: '''
 set -euo pipefail
-python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
 mkdir -p build
 python -m ruff check ariadne --select C90,PLR
 python -m slipcover \
@@ -137,14 +138,9 @@ PY
         container('builder') {
           sh '''
             set -euo pipefail
-            apk add --no-cache bash git jq
             mkdir -p /root/.docker
             cp /docker-config/config.json /root/.docker/config.json
             echo "Docker config: ${DOCKER_CONFIG:-unset} HOME=${HOME:-unset}"
-            REGISTRY_HOST="registry.bstein.dev"
-            USERNAME=$(jq -r ".auths[\\"${REGISTRY_HOST}\\"].username" /root/.docker/config.json)
-            PASSWORD=$(jq -r ".auths[\\"${REGISTRY_HOST}\\"].password" /root/.docker/config.json)
-            echo "${PASSWORD}" | docker login "${REGISTRY_HOST}" -u "${USERNAME}" --password-stdin
           '''
         }
       }
@@ -156,14 +152,7 @@ PY
           script {
             sh '''
               set -euo pipefail
-              if git describe --tags --exact-match >/dev/null 2>&1; then
-                SEMVER="$(git describe --tags --exact-match)"
-              else
-                SEMVER="0.1.0-${BUILD_NUMBER}"
-              fi
-              if ! echo "$SEMVER" | grep -Eq '^v?[0-9]+[.][0-9]+[.][0-9]+([-.][0-9A-Za-z]+)?$'; then
-                SEMVER="0.1.0-${BUILD_NUMBER}"
-              fi
+              SEMVER="0.1.0-${BUILD_NUMBER}"
               echo "SEMVER=${SEMVER}" > build.env
             '''
             def props = readProperties file: 'build.env'
