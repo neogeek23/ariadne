@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import logging
 from typing import Any, Iterable
 
@@ -12,38 +13,39 @@ from .schema import ARIADNE_ACCESS_REQUEST_ALTER_SQL, ARIADNE_TABLES_SQL
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class DatabaseConfig:
+    pool_min: int = 0
+    pool_max: int = 5
+    connect_timeout_sec: int = 5
+    lock_timeout_sec: int = 5
+    statement_timeout_sec: int = 30
+    idle_in_tx_timeout_sec: int = 10
+    application_name: str = "ariadne"
+
+
 class Database:
-    def __init__(
-        self,
-        dsn: str,
-        *,
-        pool_min: int = 0,
-        pool_max: int = 5,
-        connect_timeout_sec: int = 5,
-        lock_timeout_sec: int = 5,
-        statement_timeout_sec: int = 30,
-        idle_in_tx_timeout_sec: int = 10,
-        application_name: str = "ariadne",
-    ) -> None:
+    def __init__(self, dsn: str, config: DatabaseConfig | None = None) -> None:
         if not dsn:
             raise RuntimeError("database URL is required")
+        config = config or DatabaseConfig()
         options = (
-            f"-c lock_timeout={lock_timeout_sec}s "
-            f"-c statement_timeout={statement_timeout_sec}s "
-            f"-c idle_in_transaction_session_timeout={idle_in_tx_timeout_sec}s"
+            f"-c lock_timeout={config.lock_timeout_sec}s "
+            f"-c statement_timeout={config.statement_timeout_sec}s "
+            f"-c idle_in_transaction_session_timeout={config.idle_in_tx_timeout_sec}s"
         )
         self._pool = ConnectionPool(
             conninfo=dsn,
-            min_size=pool_min,
-            max_size=pool_max,
+            min_size=config.pool_min,
+            max_size=config.pool_max,
             kwargs={
-                "connect_timeout": connect_timeout_sec,
-                "application_name": application_name,
+                "connect_timeout": config.connect_timeout_sec,
+                "application_name": config.application_name,
                 "options": options,
             },
         )
-        self._lock_timeout_sec = lock_timeout_sec
-        self._statement_timeout_sec = statement_timeout_sec
+        self._lock_timeout_sec = config.lock_timeout_sec
+        self._statement_timeout_sec = config.statement_timeout_sec
 
     @contextmanager
     def connection(self):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .db.database import Database
+from .db.database import Database, DatabaseConfig
 from .settings import settings
 
 
@@ -11,13 +11,15 @@ ARIADNE_MIGRATION_LOCK_ID = 982732
 def _build_db(dsn: str, application_name: str) -> Database:
     return Database(
         dsn,
-        pool_min=settings.ariadne_db_pool_min,
-        pool_max=settings.ariadne_db_pool_max,
-        connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
-        lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
-        statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
-        idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
-        application_name=application_name,
+        DatabaseConfig(
+            pool_min=settings.ariadne_db_pool_min,
+            pool_max=settings.ariadne_db_pool_max,
+            connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
+            lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
+            statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
+            idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
+            application_name=application_name,
+        ),
     )
 
 

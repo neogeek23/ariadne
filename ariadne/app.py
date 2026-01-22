@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from .auth.keycloak import AuthContext, authenticator
-from .db.database import Database
+from .db.database import Database, DatabaseConfig
 from .db.storage import Storage, TaskRunRecord
 from .manager.provisioning import ProvisioningManager
 from .metrics.metrics import record_task_run
@@ -62,23 +62,27 @@ class PasswordResetRequest:
 
 portal_db = Database(
     settings.portal_database_url,
-    pool_min=settings.ariadne_db_pool_min,
-    pool_max=settings.ariadne_db_pool_max,
-    connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
-    lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
-    statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
-    idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
-    application_name="ariadne_portal",
+    DatabaseConfig(
+        pool_min=settings.ariadne_db_pool_min,
+        pool_max=settings.ariadne_db_pool_max,
+        connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
+        lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
+        statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
+        idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
+        application_name="ariadne_portal",
+    ),
 )
 ariadne_db = Database(
     settings.ariadne_database_url,
-    pool_min=settings.ariadne_db_pool_min,
-    pool_max=settings.ariadne_db_pool_max,
-    connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
-    lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
-    statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
-    idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
-    application_name="ariadne",
+    DatabaseConfig(
+        pool_min=settings.ariadne_db_pool_min,
+        pool_max=settings.ariadne_db_pool_max,
+        connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
+        lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
+        statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
+        idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
+        application_name="ariadne",
+    ),
 )
 storage = Storage(ariadne_db, portal_db)
 provisioning = ProvisioningManager(portal_db, storage)
