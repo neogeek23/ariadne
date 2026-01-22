@@ -15,6 +15,7 @@ from .vaultwarden import vaultwarden
 VAULTWARDEN_EMAIL_ATTR = "vaultwarden_email"
 VAULTWARDEN_STATUS_ATTR = "vaultwarden_status"
 VAULTWARDEN_SYNCED_AT_ATTR = "vaultwarden_synced_at"
+VAULTWARDEN_MASTER_ATTR = "vaultwarden_master_password_set_at"
 
 logger = get_logger(__name__)
 
@@ -161,10 +162,15 @@ def _has_pending_failures(users: list[dict[str, Any]]) -> bool:
         attrs = user.get("attributes") if isinstance(user.get("attributes"), dict) else {}
         status = _extract_attr(attrs, VAULTWARDEN_STATUS_ATTR)
         synced_at = _extract_attr(attrs, VAULTWARDEN_SYNCED_AT_ATTR)
+        master_set_at = _extract_attr(attrs, VAULTWARDEN_MASTER_ATTR)
         synced_ts = _parse_synced_at(synced_at)
         if not status:
             return True
         if status in {"invited", "already_present"} and not synced_at:
+            return True
+        if status == "already_present" and not master_set_at:
+            return True
+        if status == "invited" and _should_refresh_invite(synced_ts):
             return True
         if status in {"error", "rate_limited"} and not _cooldown_active(status, synced_ts):
             return True
@@ -183,6 +189,19 @@ def _set_sync_status(username: str, status: str) -> None:
         return
 
 
+def _set_master_password_set(username: str, full_user: dict[str, Any]) -> None:
+    if _extract_attr(full_user.get("attributes"), VAULTWARDEN_MASTER_ATTR):
+        return
+    try:
+        _set_user_attribute(
+            username,
+            VAULTWARDEN_MASTER_ATTR,
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        )
+    except Exception:
+        return
+
+
 def _ensure_email_attrs(username: str, full_user: dict[str, Any], email: str) -> None:
     try:
         _set_user_attribute_if_missing(username, full_user, "mailu_email", email)
@@ -191,18 +210,34 @@ def _ensure_email_attrs(username: str, full_user: dict[str, Any], email: str) ->
         return
 
 
+def _should_refresh_invite(synced_ts: float | None) -> bool:
+    if synced_ts is None:
+        return True
+    return (time.time() - synced_ts) >= settings.vaultwarden_invite_refresh_sec
+
+
 def _handle_existing_invite(
     username: str,
     current_status: str,
     current_synced_at: str,
+    current_synced_ts: float | None,
+    full_user: dict[str, Any],
     counters: VaultwardenSyncCounters,
 ) -> bool:
     if current_status not in {"invited", "already_present"}:
         return False
-    if not current_synced_at:
-        _set_sync_status(username, current_status)
-    counters.skipped += 1
-    return True
+    if current_status == "already_present":
+        if not current_synced_at:
+            _set_sync_status(username, current_status)
+        _set_master_password_set(username, full_user)
+        counters.skipped += 1
+        return True
+    if not _should_refresh_invite(current_synced_ts):
+        if not current_synced_at:
+            _set_sync_status(username, current_status)
+        counters.skipped += 1
+        return True
+    return False
 
 
 def _sync_user(
@@ -227,7 +262,14 @@ def _sync_user(
                 counters.skipped += 1
             else:
                 _ensure_email_attrs(username, full_user, email)
-                if _handle_existing_invite(username, current_status, current_synced_at, counters):
+                if _handle_existing_invite(
+                    username,
+                    current_status,
+                    current_synced_at,
+                    current_synced_ts,
+                    full_user,
+                    counters,
+                ):
                     status = None
                 else:
                     counters.processed += 1
@@ -239,6 +281,8 @@ def _sync_user(
                     else:
                         counters.failures += 1
                     _set_sync_status(username, result.status)
+                    if result.status == "already_present":
+                        _set_master_password_set(username, full_user)
     return status, ok
 
 

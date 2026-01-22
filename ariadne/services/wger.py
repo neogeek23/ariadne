@@ -16,6 +16,7 @@ from .mailu import mailu
 
 WGER_PASSWORD_ATTR = "wger_password"
 WGER_PASSWORD_UPDATED_ATTR = "wger_password_updated_at"
+WGER_PASSWORD_ROTATED_ATTR = "wger_password_rotated_at"
 
 logger = get_logger(__name__)
 
@@ -142,10 +143,65 @@ _WGER_SYNC_SCRIPT = textwrap.dedent(
     """
 ).strip()
 
+_WGER_PASSWORD_CHECK_SCRIPT = textwrap.dedent(
+    """
+    from __future__ import annotations
+
+    import os
+    import sys
+
+    import django
+
+
+    def _env(name: str, default: str = "") -> str:
+        value = os.getenv(name, default)
+        return value.strip() if isinstance(value, str) else ""
+
+
+    def _setup_django() -> None:
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings.main")
+        django.setup()
+
+
+    def main() -> int:
+        username = _env("WGER_USERNAME")
+        password = _env("WGER_PASSWORD")
+
+        if not username or not password:
+            print("missing username or password")
+            return 2
+
+        _setup_django()
+
+        from django.contrib.auth.models import User
+
+        user = User.objects.filter(username=username).first()
+        if not user:
+            print(f"user {username} missing")
+            return 3
+
+        if user.check_password(password):
+            print("password match")
+            return 0
+
+        print("password mismatch")
+        return 1
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+    """
+).strip()
+
 
 def _wger_exec_command() -> str:
-    bootstrap = "if [ -f /vault/secrets/wger-env ]; then . /vault/secrets/wger-env; fi"
+    bootstrap = ". /vault/secrets/wger-env >/dev/null 2>&1 || true"
     return f"{bootstrap}\npython3 - <<'PY'\n{_WGER_SYNC_SCRIPT}\nPY"
+
+
+def _wger_check_command() -> str:
+    bootstrap = ". /vault/secrets/wger-env >/dev/null 2>&1 || true"
+    return f"{bootstrap}\npython3 - <<'PY'\n{_WGER_PASSWORD_CHECK_SCRIPT}\nPY"
 
 
 @dataclass(frozen=True)
@@ -196,6 +252,7 @@ class WgerSyncInput:
     password: str
     password_generated: bool
     updated_at: str
+    rotated_at: str
 
 
 def _extract_attr(attrs: Any, key: str) -> str:
@@ -261,6 +318,15 @@ def _set_wger_updated_at(username: str) -> bool:
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         keycloak_admin.set_user_attribute(username, WGER_PASSWORD_UPDATED_ATTR, now_iso)
+    except Exception:
+        return False
+    return True
+
+
+def _set_wger_rotated_at(username: str) -> bool:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        keycloak_admin.set_user_attribute(username, WGER_PASSWORD_ROTATED_ATTR, now_iso)
     except Exception:
         return False
     return True
@@ -341,12 +407,14 @@ def _build_sync_input(user: dict[str, Any]) -> WgerSyncInput | UserSyncOutcome:
         return UserSyncOutcome("failed", "missing wger password")
 
     updated_at = _extract_attr(attrs, WGER_PASSWORD_UPDATED_ATTR)
+    rotated_at = _extract_attr(attrs, WGER_PASSWORD_ROTATED_ATTR)
     return WgerSyncInput(
         username=identity.username,
         mailu_email=mailu_email,
         password=password,
         password_generated=password_generated,
         updated_at=updated_at,
+        rotated_at=rotated_at,
     )
 
 
@@ -386,6 +454,39 @@ class WgerService:
         output = (result.stdout or result.stderr).strip()
         return {"status": "ok", "detail": output}
 
+    def check_password(self, username: str, password: str) -> dict[str, Any]:
+        username = (username or "").strip()
+        if not username:
+            raise RuntimeError("missing username")
+        if not password:
+            raise RuntimeError("missing password")
+        if not settings.wger_namespace:
+            raise RuntimeError("wger sync not configured")
+
+        env = {
+            "WGER_USERNAME": username,
+            "WGER_PASSWORD": password,
+        }
+
+        try:
+            result = self._executor.exec(
+                _wger_check_command(),
+                env=env,
+                timeout_sec=settings.wger_user_sync_wait_timeout_sec,
+                check=False,
+            )
+        except (ExecError, PodSelectionError, TimeoutError) as exc:
+            return {"status": "error", "detail": str(exc)}
+
+        detail = (result.stdout or result.stderr).strip()
+        if result.exit_code == 0:
+            return {"status": "match", "detail": detail}
+        if result.exit_code == 1:
+            return {"status": "mismatch", "detail": detail}
+        if result.exit_code == 3:
+            return {"status": "missing", "detail": detail or "user missing"}
+        return {"status": "error", "detail": detail or f"exit_code={result.exit_code}"}
+
     def ensure_admin(self, wait: bool = False) -> dict[str, Any]:
         if not settings.wger_namespace:
             raise RuntimeError("wger admin sync not configured")
@@ -415,7 +516,19 @@ class WgerService:
         if isinstance(prepared, UserSyncOutcome):
             return prepared
         if _should_skip_sync(prepared.password_generated, prepared.updated_at):
-            return UserSyncOutcome("skipped")
+            if prepared.rotated_at:
+                return UserSyncOutcome("skipped")
+            check = self.check_password(prepared.username, prepared.password)
+            status = check.get("status") if isinstance(check, dict) else "error"
+            if status == "match":
+                return UserSyncOutcome("skipped")
+            if status == "mismatch":
+                if not _set_wger_rotated_at(prepared.username):
+                    return UserSyncOutcome("failed", "failed to set rotated_at")
+                return UserSyncOutcome("synced")
+            detail = check.get("detail") if isinstance(check, dict) else ""
+            detail = detail or "password check failed"
+            return UserSyncOutcome("failed", detail)
 
         result = self.sync_user(prepared.username, prepared.mailu_email, prepared.password, wait=True)
         result_status = result.get("status") if isinstance(result, dict) else "error"

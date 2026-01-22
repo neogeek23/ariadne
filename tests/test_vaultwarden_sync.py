@@ -97,6 +97,7 @@ def test_vaultwarden_sync_respects_retry_cooldown(monkeypatch) -> None:
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=9999,
         vaultwarden_failure_bailout=2,
+        vaultwarden_invite_refresh_sec=9999,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -137,6 +138,7 @@ def test_vaultwarden_sync_bails_after_failures(monkeypatch) -> None:
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
         vaultwarden_failure_bailout=1,
+        vaultwarden_invite_refresh_sec=0,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
     dummy = DummyAdmin(
@@ -162,6 +164,7 @@ def test_vaultwarden_sync_uses_keycloak_email(monkeypatch) -> None:
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
         vaultwarden_failure_bailout=2,
+        vaultwarden_invite_refresh_sec=0,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
     dummy = DummyAdmin(
@@ -265,6 +268,7 @@ def test_vaultwarden_sync_sets_synced_at_for_invited(monkeypatch) -> None:
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
         vaultwarden_failure_bailout=2,
+        vaultwarden_invite_refresh_sec=0,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
     dummy = DummyAdmin(
@@ -284,6 +288,7 @@ def test_vaultwarden_sync_skips_disabled_and_service_accounts(monkeypatch) -> No
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
         vaultwarden_failure_bailout=2,
+        vaultwarden_invite_refresh_sec=0,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
     dummy = DummyAdmin(
@@ -305,6 +310,7 @@ def test_vaultwarden_sync_get_user_failure(monkeypatch) -> None:
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
         vaultwarden_failure_bailout=2,
+        vaultwarden_invite_refresh_sec=0,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
 
@@ -328,6 +334,7 @@ def test_vaultwarden_sync_invited_attribute_failure(monkeypatch) -> None:
         mailu_domain="bstein.dev",
         vaultwarden_retry_cooldown_sec=0,
         vaultwarden_failure_bailout=2,
+        vaultwarden_invite_refresh_sec=0,
     )
     monkeypatch.setattr(vaultwarden_sync, "settings", dummy_settings)
 

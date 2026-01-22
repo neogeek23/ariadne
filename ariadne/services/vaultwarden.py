@@ -54,21 +54,24 @@ class VaultwardenService:
         return [url for url in urls if url]
 
     @staticmethod
-    def _already_present(resp: httpx.Response) -> bool:
+    def _invite_conflict_status(resp: httpx.Response) -> str | None:
         try:
             body = resp.text or ""
         except Exception:
             body = ""
         lowered = body.lower()
-        return any(
+        if "already invited" in lowered:
+            return "invited"
+        if any(
             marker in lowered
             for marker in (
-                "already invited",
                 "already exists",
                 "already registered",
                 "user already exists",
             )
-        )
+        ):
+            return "already_present"
+        return None
 
     def _invite_via(self, base_url: str, email: str) -> VaultwardenInvite | None:
         if not base_url:
@@ -81,8 +84,14 @@ class VaultwardenService:
                 result = self._rate_limited()
             elif resp.status_code in {HTTP_OK, HTTP_CREATED, HTTP_NO_CONTENT}:
                 result = VaultwardenInvite(ok=True, status="invited", detail="invite created")
-            elif resp.status_code in {HTTP_BAD_REQUEST, HTTP_CONFLICT} and self._already_present(resp):
-                result = VaultwardenInvite(ok=True, status="already_present", detail="user already present")
+            elif resp.status_code in {HTTP_BAD_REQUEST, HTTP_CONFLICT}:
+                status = self._invite_conflict_status(resp)
+                if status == "invited":
+                    result = VaultwardenInvite(ok=True, status="invited", detail="user already invited")
+                elif status == "already_present":
+                    result = VaultwardenInvite(ok=True, status="already_present", detail="user already present")
+                else:
+                    result = VaultwardenInvite(ok=False, status="error", detail=f"status {resp.status_code}")
             else:
                 result = VaultwardenInvite(ok=False, status="error", detail=f"status {resp.status_code}")
         except Exception as exc:
