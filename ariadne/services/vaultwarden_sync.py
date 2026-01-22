@@ -221,6 +221,8 @@ def _ensure_email_attrs(username: str, full_user: dict[str, Any], email: str) ->
 
 
 def _should_refresh_invite(synced_ts: float | None) -> bool:
+    if settings.vaultwarden_invite_refresh_sec <= 0:
+        return False
     if synced_ts is None:
         return True
     return (time.time() - synced_ts) >= settings.vaultwarden_invite_refresh_sec
@@ -233,6 +235,10 @@ def _handle_existing_invite(state: VaultwardenInviteState) -> bool:
         if not state.synced_at:
             _set_sync_status(state.username, state.status)
         _set_master_password_set(state.username, state.full_user)
+        state.counters.skipped += 1
+        return True
+    if not state.synced_at:
+        _set_sync_status(state.username, state.status)
         state.counters.skipped += 1
         return True
     if not _should_refresh_invite(state.synced_ts):
