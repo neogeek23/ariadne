@@ -60,7 +60,7 @@ class HangingStream(DummyStream):
 def test_build_command_wraps_env() -> None:
     cmd = _build_command(["echo", "hello"], {"FOO": "bar"})
     assert cmd[0] == "/bin/sh"
-    assert "FOO=bar" in cmd[2]
+    assert "export FOO=bar" in cmd[2]
 
 
 def test_exec_returns_output(monkeypatch) -> None:

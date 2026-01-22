@@ -59,8 +59,8 @@ def _build_command(command: list[str] | str, env: dict[str, str] | None) -> list
     else:
         cmd_str = shlex.join(command)
     if env:
-        prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-        cmd_str = f"{prefix} {cmd_str}"
+        exports = "; ".join(f"export {key}={shlex.quote(value)}" for key, value in env.items())
+        cmd_str = f"{exports}; {cmd_str}"
     return ["/bin/sh", "-c", cmd_str]
 
 
