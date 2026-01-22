@@ -38,6 +38,13 @@ class Settings:
     portal_database_url: str
     portal_public_base_url: str
     log_level: str
+    ariadne_db_pool_min: int
+    ariadne_db_pool_max: int
+    ariadne_db_connect_timeout_sec: int
+    ariadne_db_lock_timeout_sec: int
+    ariadne_db_statement_timeout_sec: int
+    ariadne_db_idle_in_tx_timeout_sec: int
+    ariadne_run_migrations: bool
 
     keycloak_url: str
     keycloak_realm: str
@@ -487,6 +494,13 @@ class Settings:
             portal_database_url=portal_db,
             portal_public_base_url=_env("PORTAL_PUBLIC_BASE_URL", "https://bstein.dev").rstrip("/"),
             log_level=_env("ARIADNE_LOG_LEVEL", "INFO"),
+            ariadne_db_pool_min=_env_int("ARIADNE_DB_POOL_MIN", 0),
+            ariadne_db_pool_max=_env_int("ARIADNE_DB_POOL_MAX", 5),
+            ariadne_db_connect_timeout_sec=_env_int("ARIADNE_DB_CONNECT_TIMEOUT_SEC", 5),
+            ariadne_db_lock_timeout_sec=_env_int("ARIADNE_DB_LOCK_TIMEOUT_SEC", 5),
+            ariadne_db_statement_timeout_sec=_env_int("ARIADNE_DB_STATEMENT_TIMEOUT_SEC", 30),
+            ariadne_db_idle_in_tx_timeout_sec=_env_int("ARIADNE_DB_IDLE_IN_TX_TIMEOUT_SEC", 10),
+            ariadne_run_migrations=_env_bool("ARIADNE_RUN_MIGRATIONS", "false"),
             provision_poll_interval_sec=_env_float("ARIADNE_PROVISION_POLL_INTERVAL_SEC", 5.0),
             provision_retry_cooldown_sec=_env_float("ARIADNE_PROVISION_RETRY_COOLDOWN_SEC", 30.0),
             schedule_tick_sec=_env_float("ARIADNE_SCHEDULE_TICK_SEC", 5.0),

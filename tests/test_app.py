@@ -15,8 +15,6 @@ import ariadne.app as app_module
 
 def _client(monkeypatch, ctx: AuthContext) -> TestClient:
     monkeypatch.setattr(app_module.authenticator, "authenticate", lambda token: ctx)
-    monkeypatch.setattr(app_module.portal_db, "ensure_schema", lambda *args, **kwargs: None)
-    monkeypatch.setattr(app_module.ariadne_db, "ensure_schema", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.provisioning, "start", lambda: None)
     monkeypatch.setattr(app_module.scheduler, "start", lambda: None)
     monkeypatch.setattr(app_module.provisioning, "stop", lambda: None)
@@ -37,8 +35,6 @@ def test_health_ok(monkeypatch) -> None:
 
 
 def test_startup_and_shutdown(monkeypatch) -> None:
-    monkeypatch.setattr(app_module.portal_db, "ensure_schema", lambda *args, **kwargs: None)
-    monkeypatch.setattr(app_module.ariadne_db, "ensure_schema", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.provisioning, "start", lambda: None)
     monkeypatch.setattr(app_module.scheduler, "add_task", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.scheduler, "start", lambda: None)

@@ -60,8 +60,26 @@ class PasswordResetRequest:
     updated_attr: str
     error_hint: str
 
-portal_db = Database(settings.portal_database_url)
-ariadne_db = Database(settings.ariadne_database_url)
+portal_db = Database(
+    settings.portal_database_url,
+    pool_min=settings.ariadne_db_pool_min,
+    pool_max=settings.ariadne_db_pool_max,
+    connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
+    lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
+    statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
+    idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
+    application_name="ariadne_portal",
+)
+ariadne_db = Database(
+    settings.ariadne_database_url,
+    pool_min=settings.ariadne_db_pool_min,
+    pool_max=settings.ariadne_db_pool_max,
+    connect_timeout_sec=settings.ariadne_db_connect_timeout_sec,
+    lock_timeout_sec=settings.ariadne_db_lock_timeout_sec,
+    statement_timeout_sec=settings.ariadne_db_statement_timeout_sec,
+    idle_in_tx_timeout_sec=settings.ariadne_db_idle_in_tx_timeout_sec,
+    application_name="ariadne",
+)
 storage = Storage(ariadne_db, portal_db)
 provisioning = ProvisioningManager(portal_db, storage)
 scheduler = CronScheduler(storage, settings.schedule_tick_sec)
@@ -229,8 +247,6 @@ def _run_password_reset(request: PasswordResetRequest) -> JSONResponse:
 
 @app.on_event("startup")
 def _startup() -> None:
-    ariadne_db.ensure_schema(include_access_requests=False)
-    portal_db.ensure_schema(include_ariadne_tables=False)
     provisioning.start()
 
     scheduler.add_task("schedule.mailu_sync", settings.mailu_sync_cron, lambda: mailu.sync("ariadne_schedule"))

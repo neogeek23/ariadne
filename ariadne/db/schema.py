@@ -44,11 +44,12 @@ ARIADNE_TABLES_SQL = [
     """,
 ]
 
-ARIADNE_ACCESS_REQUEST_ALTER = [
-    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS welcome_email_sent_at TIMESTAMPTZ",
-    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS approval_flags TEXT[]",
-    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS approval_note TEXT",
-    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS denial_note TEXT",
-    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS first_name TEXT",
-    "ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS last_name TEXT",
-]
+ARIADNE_ACCESS_REQUEST_ALTER_SQL = """
+ALTER TABLE access_requests
+  ADD COLUMN IF NOT EXISTS welcome_email_sent_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS approval_flags TEXT[],
+  ADD COLUMN IF NOT EXISTS approval_note TEXT,
+  ADD COLUMN IF NOT EXISTS denial_note TEXT,
+  ADD COLUMN IF NOT EXISTS first_name TEXT,
+  ADD COLUMN IF NOT EXISTS last_name TEXT
+"""

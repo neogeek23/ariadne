@@ -27,11 +27,13 @@ class DummyConn:
 
     def execute(self, query, params=None):
         self.executed.append((query, params))
+        if "pg_try_advisory_lock" in query:
+            return DummyResult(row=(True,))
         return DummyResult()
 
 
 class DummyPool:
-    def __init__(self, conninfo=None, max_size=None):
+    def __init__(self, conninfo=None, min_size=None, max_size=None, kwargs=None):
         self.conn = DummyConn()
 
     @contextmanager
@@ -42,10 +44,10 @@ class DummyPool:
         return None
 
 
-def test_ensure_schema_runs(monkeypatch) -> None:
+def test_migrate_runs(monkeypatch) -> None:
     monkeypatch.setattr(db_module, "ConnectionPool", DummyPool)
     db = Database("postgresql://user:pass@localhost/db")
-    db.ensure_schema()
+    db.migrate(lock_id=123)
     assert db._pool.conn.executed
 
 
@@ -64,7 +66,7 @@ def test_database_requires_dsn() -> None:
         Database("")
 
 
-def test_ensure_schema_handles_lock(monkeypatch) -> None:
+def test_migrate_handles_lock(monkeypatch) -> None:
     class LockConn(DummyConn):
         def execute(self, query, params=None):
             if "CREATE TABLE" in query:
@@ -72,15 +74,15 @@ def test_ensure_schema_handles_lock(monkeypatch) -> None:
             return super().execute(query, params)
 
     class LockPool(DummyPool):
-        def __init__(self, conninfo=None, max_size=None):
+        def __init__(self, conninfo=None, min_size=None, max_size=None, kwargs=None):
             self.conn = LockConn()
 
     monkeypatch.setattr(db_module, "ConnectionPool", LockPool)
     db = Database("postgresql://user:pass@localhost/db")
-    db.ensure_schema()
+    db.migrate(lock_id=123)
 
 
-def test_ensure_schema_ignores_timeout_errors(monkeypatch) -> None:
+def test_migrate_ignores_timeout_errors(monkeypatch) -> None:
     class TimeoutConn(DummyConn):
         def execute(self, query, params=None):
             if query.startswith("SET lock_timeout") or query.startswith("SET statement_timeout"):
@@ -88,28 +90,28 @@ def test_ensure_schema_ignores_timeout_errors(monkeypatch) -> None:
             return super().execute(query, params)
 
     class TimeoutPool(DummyPool):
-        def __init__(self, conninfo=None, max_size=None):
+        def __init__(self, conninfo=None, min_size=None, max_size=None, kwargs=None):
             self.conn = TimeoutConn()
 
     monkeypatch.setattr(db_module, "ConnectionPool", TimeoutPool)
     db = Database("postgresql://user:pass@localhost/db")
-    db.ensure_schema()
+    db.migrate(lock_id=123)
 
 
-def test_ensure_schema_handles_lock_on_alter(monkeypatch) -> None:
+def test_migrate_handles_lock_on_alter(monkeypatch) -> None:
     class LockConn(DummyConn):
         def execute(self, query, params=None):
-            if query.startswith("ALTER TABLE"):
+            if "ALTER TABLE access_requests" in query:
                 raise db_module.psycopg.errors.QueryCanceled()
             return super().execute(query, params)
 
     class LockPool(DummyPool):
-        def __init__(self, conninfo=None, max_size=None):
+        def __init__(self, conninfo=None, min_size=None, max_size=None, kwargs=None):
             self.conn = LockConn()
 
     monkeypatch.setattr(db_module, "ConnectionPool", LockPool)
     db = Database("postgresql://user:pass@localhost/db")
-    db.ensure_schema()
+    db.migrate(lock_id=123)
 
 
 def test_fetchone_and_fetchall_return_dicts(monkeypatch) -> None:
@@ -120,7 +122,7 @@ def test_fetchone_and_fetchall_return_dicts(monkeypatch) -> None:
             return DummyResult(row=None, rows=[{"id": 1}, {"id": 2}])
 
     class RowPool(DummyPool):
-        def __init__(self, conninfo=None, max_size=None):
+        def __init__(self, conninfo=None, min_size=None, max_size=None, kwargs=None):
             self.conn = RowConn()
 
     monkeypatch.setattr(db_module, "ConnectionPool", RowPool)
