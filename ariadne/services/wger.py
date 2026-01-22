@@ -14,6 +14,9 @@ from .keycloak_admin import keycloak_admin
 from .mailu import mailu
 
 
+EXIT_PASSWORD_MATCH = 0
+EXIT_PASSWORD_MISMATCH = 1
+EXIT_USER_MISSING = 3
 WGER_PASSWORD_ATTR = "wger_password"
 WGER_PASSWORD_UPDATED_ATTR = "wger_password_updated_at"
 WGER_PASSWORD_ROTATED_ATTR = "wger_password_rotated_at"
@@ -479,13 +482,28 @@ class WgerService:
             return {"status": "error", "detail": str(exc)}
 
         detail = (result.stdout or result.stderr).strip()
-        if result.exit_code == 0:
+        if result.exit_code == EXIT_PASSWORD_MATCH:
             return {"status": "match", "detail": detail}
-        if result.exit_code == 1:
+        if result.exit_code == EXIT_PASSWORD_MISMATCH:
             return {"status": "mismatch", "detail": detail}
-        if result.exit_code == 3:
+        if result.exit_code == EXIT_USER_MISSING:
             return {"status": "missing", "detail": detail or "user missing"}
         return {"status": "error", "detail": detail or f"exit_code={result.exit_code}"}
+
+    def _rotation_outcome(self, prepared: WgerSyncInput) -> UserSyncOutcome:
+        if prepared.rotated_at:
+            return UserSyncOutcome("skipped")
+        check = self.check_password(prepared.username, prepared.password)
+        status = check.get("status") if isinstance(check, dict) else "error"
+        if status == "match":
+            return UserSyncOutcome("skipped")
+        if status == "mismatch":
+            if not _set_wger_rotated_at(prepared.username):
+                return UserSyncOutcome("failed", "failed to set rotated_at")
+            return UserSyncOutcome("synced")
+        detail = check.get("detail") if isinstance(check, dict) else ""
+        detail = detail or "password check failed"
+        return UserSyncOutcome("failed", detail)
 
     def ensure_admin(self, wait: bool = False) -> dict[str, Any]:
         if not settings.wger_namespace:
@@ -516,19 +534,7 @@ class WgerService:
         if isinstance(prepared, UserSyncOutcome):
             return prepared
         if _should_skip_sync(prepared.password_generated, prepared.updated_at):
-            if prepared.rotated_at:
-                return UserSyncOutcome("skipped")
-            check = self.check_password(prepared.username, prepared.password)
-            status = check.get("status") if isinstance(check, dict) else "error"
-            if status == "match":
-                return UserSyncOutcome("skipped")
-            if status == "mismatch":
-                if not _set_wger_rotated_at(prepared.username):
-                    return UserSyncOutcome("failed", "failed to set rotated_at")
-                return UserSyncOutcome("synced")
-            detail = check.get("detail") if isinstance(check, dict) else ""
-            detail = detail or "password check failed"
-            return UserSyncOutcome("failed", detail)
+            return self._rotation_outcome(prepared)
 
         result = self.sync_user(prepared.username, prepared.mailu_email, prepared.password, wait=True)
         result_status = result.get("status") if isinstance(result, dict) else "error"

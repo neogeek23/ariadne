@@ -17,6 +17,9 @@ from .mailu import mailu
 
 
 HTTP_OK = 200
+EXIT_PASSWORD_MATCH = 0
+EXIT_PASSWORD_MISMATCH = 1
+EXIT_USER_MISSING = 3
 FIREFLY_PASSWORD_ATTR = "firefly_password"
 FIREFLY_PASSWORD_UPDATED_ATTR = "firefly_password_updated_at"
 FIREFLY_PASSWORD_ROTATED_ATTR = "firefly_password_rotated_at"
@@ -519,13 +522,28 @@ class FireflyService:
             return {"status": "error", "detail": str(exc)}
 
         detail = (result.stdout or result.stderr).strip()
-        if result.exit_code == 0:
+        if result.exit_code == EXIT_PASSWORD_MATCH:
             return {"status": "match", "detail": detail}
-        if result.exit_code == 1:
+        if result.exit_code == EXIT_PASSWORD_MISMATCH:
             return {"status": "mismatch", "detail": detail}
-        if result.exit_code == 3:
+        if result.exit_code == EXIT_USER_MISSING:
             return {"status": "missing", "detail": detail or "user missing"}
         return {"status": "error", "detail": detail or f"exit_code={result.exit_code}"}
+
+    def _rotation_outcome(self, prepared: FireflySyncInput) -> UserSyncOutcome:
+        if prepared.rotated_at:
+            return UserSyncOutcome("skipped")
+        check = self.check_password(prepared.mailu_email, prepared.password)
+        status = check.get("status") if isinstance(check, dict) else "error"
+        if status == "match":
+            return UserSyncOutcome("skipped")
+        if status == "mismatch":
+            if not _set_firefly_rotated_at(prepared.username):
+                return UserSyncOutcome("failed", "failed to set rotated_at")
+            return UserSyncOutcome("synced")
+        detail = check.get("detail") if isinstance(check, dict) else ""
+        detail = detail or "password check failed"
+        return UserSyncOutcome("failed", detail)
 
     def run_cron(self) -> dict[str, Any]:
         if not settings.firefly_cron_token:
@@ -544,29 +562,19 @@ class FireflyService:
         prepared = _build_sync_input(user)
         if isinstance(prepared, UserSyncOutcome):
             return prepared
+        outcome = None
         if _should_skip_sync(prepared.password_generated, prepared.updated_at):
-            if prepared.rotated_at:
-                return UserSyncOutcome("skipped")
-            check = self.check_password(prepared.mailu_email, prepared.password)
-            status = check.get("status") if isinstance(check, dict) else "error"
-            if status == "match":
-                return UserSyncOutcome("skipped")
-            if status == "mismatch":
-                if not _set_firefly_rotated_at(prepared.username):
-                    return UserSyncOutcome("failed", "failed to set rotated_at")
-                return UserSyncOutcome("synced")
-            detail = check.get("detail") if isinstance(check, dict) else ""
-            detail = detail or "password check failed"
-            return UserSyncOutcome("failed", detail)
-
-        result = self.sync_user(prepared.mailu_email, prepared.password, wait=True)
-        result_status = result.get("status") if isinstance(result, dict) else "error"
-        if result_status != "ok":
-            return UserSyncOutcome("failed", f"sync {result_status}")
-        if not _set_firefly_updated_at(prepared.username):
-            return UserSyncOutcome("failed", "failed to set updated_at")
-
-        return UserSyncOutcome("synced")
+            outcome = self._rotation_outcome(prepared)
+        if outcome is None:
+            result = self.sync_user(prepared.mailu_email, prepared.password, wait=True)
+            result_status = result.get("status") if isinstance(result, dict) else "error"
+            if result_status != "ok":
+                outcome = UserSyncOutcome("failed", f"sync {result_status}")
+            elif not _set_firefly_updated_at(prepared.username):
+                outcome = UserSyncOutcome("failed", "failed to set updated_at")
+            else:
+                outcome = UserSyncOutcome("synced")
+        return outcome
 
     def sync_users(self) -> dict[str, Any]:
         if not keycloak_admin.ready():

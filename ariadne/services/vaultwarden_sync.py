@@ -49,6 +49,16 @@ class VaultwardenSyncCounters:
         return "ok" if self.failures == 0 else "error"
 
 
+@dataclass
+class VaultwardenInviteState:
+    username: str
+    status: str
+    synced_at: str
+    synced_ts: float | None
+    full_user: dict[str, Any]
+    counters: VaultwardenSyncCounters
+
+
 def _extract_attr(attrs: Any, key: str) -> str:
     if not isinstance(attrs, dict):
         return ""
@@ -216,26 +226,19 @@ def _should_refresh_invite(synced_ts: float | None) -> bool:
     return (time.time() - synced_ts) >= settings.vaultwarden_invite_refresh_sec
 
 
-def _handle_existing_invite(
-    username: str,
-    current_status: str,
-    current_synced_at: str,
-    current_synced_ts: float | None,
-    full_user: dict[str, Any],
-    counters: VaultwardenSyncCounters,
-) -> bool:
-    if current_status not in {"invited", "already_present"}:
+def _handle_existing_invite(state: VaultwardenInviteState) -> bool:
+    if state.status not in {"invited", "already_present"}:
         return False
-    if current_status == "already_present":
-        if not current_synced_at:
-            _set_sync_status(username, current_status)
-        _set_master_password_set(username, full_user)
-        counters.skipped += 1
+    if state.status == "already_present":
+        if not state.synced_at:
+            _set_sync_status(state.username, state.status)
+        _set_master_password_set(state.username, state.full_user)
+        state.counters.skipped += 1
         return True
-    if not _should_refresh_invite(current_synced_ts):
-        if not current_synced_at:
-            _set_sync_status(username, current_status)
-        counters.skipped += 1
+    if not _should_refresh_invite(state.synced_ts):
+        if not state.synced_at:
+            _set_sync_status(state.username, state.status)
+        state.counters.skipped += 1
         return True
     return False
 
@@ -262,14 +265,15 @@ def _sync_user(
                 counters.skipped += 1
             else:
                 _ensure_email_attrs(username, full_user, email)
-                if _handle_existing_invite(
-                    username,
-                    current_status,
-                    current_synced_at,
-                    current_synced_ts,
-                    full_user,
-                    counters,
-                ):
+                state = VaultwardenInviteState(
+                    username=username,
+                    status=current_status,
+                    synced_at=current_synced_at,
+                    synced_ts=current_synced_ts,
+                    full_user=full_user,
+                    counters=counters,
+                )
+                if _handle_existing_invite(state):
                     status = None
                 else:
                     counters.processed += 1
