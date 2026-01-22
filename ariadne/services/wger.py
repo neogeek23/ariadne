@@ -144,7 +144,8 @@ _WGER_SYNC_SCRIPT = textwrap.dedent(
 
 
 def _wger_exec_command() -> str:
-    return f"python3 - <<'PY'\n{_WGER_SYNC_SCRIPT}\nPY"
+    bootstrap = "if [ -f /vault/secrets/wger-env ]; then . /vault/secrets/wger-env; fi"
+    return f"{bootstrap}\npython3 - <<'PY'\n{_WGER_SYNC_SCRIPT}\nPY"
 
 
 @dataclass(frozen=True)
@@ -419,7 +420,9 @@ class WgerService:
         result = self.sync_user(prepared.username, prepared.mailu_email, prepared.password, wait=True)
         result_status = result.get("status") if isinstance(result, dict) else "error"
         if result_status != "ok":
-            return UserSyncOutcome("failed", f"sync {result_status}")
+            detail = result.get("detail") if isinstance(result, dict) else ""
+            detail = detail or f"sync {result_status}"
+            return UserSyncOutcome("failed", detail)
         if not _set_wger_updated_at(prepared.username):
             return UserSyncOutcome("failed", "failed to set updated_at")
 

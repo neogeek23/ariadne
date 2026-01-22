@@ -664,7 +664,13 @@ class ProvisioningManager:
                 self._task_ok(conn, ctx.request_code, "nextcloud_mail_sync", None, start)
                 return
             status_val = result.get("status") if isinstance(result, dict) else "error"
-            detail = str(status_val)
+            summary = result.get("summary") if isinstance(result, dict) else None
+            detail = ""
+            if summary is not None:
+                detail = getattr(summary, "detail", "") or ""
+            if not detail and isinstance(result, dict):
+                detail = str(result.get("detail") or "")
+            detail = detail or str(status_val)
             self._task_error(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to sync nextcloud")
@@ -686,7 +692,9 @@ class ProvisioningManager:
                 result = wger.sync_user(ctx.username, ctx.mailu_email, wger_password, wait=True)
                 status_val = result.get("status") if isinstance(result, dict) else "error"
                 if status_val != "ok":
-                    raise RuntimeError(f"wger sync {status_val}")
+                    detail = result.get("detail") if isinstance(result, dict) else ""
+                    detail = detail or f"wger sync {status_val}"
+                    raise RuntimeError(detail)
                 now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 keycloak_admin.set_user_attribute(ctx.username, WGER_PASSWORD_UPDATED_ATTR, now_iso)
 

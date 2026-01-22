@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import types
 
+import pytest
+
 from ariadne.k8s.exec import ExecError
 from ariadne.services import nextcloud as nextcloud_module
 from ariadne.services.nextcloud import NextcloudService, _parse_mail_export
@@ -62,6 +64,7 @@ def test_nextcloud_sync_mail_create(monkeypatch) -> None:
 
     svc = NextcloudService()
     monkeypatch.setattr(svc, "_occ", fake_occ)
+    monkeypatch.setattr(svc, "_ensure_nextcloud_user", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(svc, "_list_mail_accounts", lambda *_args, **_kwargs: list_calls.pop(0))
     monkeypatch.setattr(svc, "_set_editor_mode_richtext", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(svc, "_set_user_mail_meta", lambda *_args, **_kwargs: None)
@@ -142,6 +145,7 @@ def test_nextcloud_sync_mail_update_and_delete(monkeypatch) -> None:
 
     svc = NextcloudService()
     monkeypatch.setattr(svc, "_occ", fake_occ)
+    monkeypatch.setattr(svc, "_ensure_nextcloud_user", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(svc, "_list_mail_accounts", lambda *_args, **_kwargs: list_calls.pop(0))
     monkeypatch.setattr(svc, "_set_editor_mode_richtext", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(svc, "_set_user_mail_meta", lambda *_args, **_kwargs: None)
@@ -225,6 +229,72 @@ def test_nextcloud_occ_fallback(monkeypatch) -> None:
     assert output == "ok"
     assert executor.calls[0][0] == "runuser"
     assert executor.calls[1][0] == "php"
+
+
+def test_nextcloud_ensure_user_created(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        nextcloud_namespace="nextcloud",
+        nextcloud_mail_sync_cronjob="nextcloud-mail-sync",
+        nextcloud_mail_sync_wait_timeout_sec=90.0,
+        nextcloud_mail_sync_job_ttl_sec=3600,
+        nextcloud_pod_label="app=nextcloud",
+        nextcloud_container="nextcloud",
+        nextcloud_exec_timeout_sec=30.0,
+        nextcloud_db_host="",
+        nextcloud_db_port=5432,
+        nextcloud_db_name="nextcloud",
+        nextcloud_db_user="nextcloud",
+        nextcloud_db_password="",
+        mailu_domain="bstein.dev",
+        mailu_host="mail.bstein.dev",
+    )
+    monkeypatch.setattr(nextcloud_module, "settings", dummy_settings)
+    monkeypatch.setattr(nextcloud_module, "random_password", lambda *_args, **_kwargs: "pw")
+
+    svc = NextcloudService()
+    calls: list[tuple[list[str], dict[str, str] | None, bool]] = []
+
+    def fake_occ_exec(args, env=None, check=True):
+        calls.append((args, env, check))
+        if args[0] == "user:info":
+            return types.SimpleNamespace(stdout="User does not exist", stderr="", exit_code=1, ok=False)
+        return types.SimpleNamespace(stdout="created", stderr="", exit_code=0, ok=True)
+
+    monkeypatch.setattr(svc, "_occ_exec", fake_occ_exec)
+
+    svc._ensure_nextcloud_user("alice", "alice@bstein.dev", "Alice")
+    assert any(call[0][0] == "user:add" for call in calls)
+    assert calls[-1][1]["OC_PASS"] == "pw"
+
+
+def test_nextcloud_ensure_user_lookup_error(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        nextcloud_namespace="nextcloud",
+        nextcloud_mail_sync_cronjob="nextcloud-mail-sync",
+        nextcloud_mail_sync_wait_timeout_sec=90.0,
+        nextcloud_mail_sync_job_ttl_sec=3600,
+        nextcloud_pod_label="app=nextcloud",
+        nextcloud_container="nextcloud",
+        nextcloud_exec_timeout_sec=30.0,
+        nextcloud_db_host="",
+        nextcloud_db_port=5432,
+        nextcloud_db_name="nextcloud",
+        nextcloud_db_user="nextcloud",
+        nextcloud_db_password="",
+        mailu_domain="bstein.dev",
+        mailu_host="mail.bstein.dev",
+    )
+    monkeypatch.setattr(nextcloud_module, "settings", dummy_settings)
+
+    svc = NextcloudService()
+
+    def fake_occ_exec(args, env=None, check=True):
+        return types.SimpleNamespace(stdout="permission denied", stderr="", exit_code=1, ok=False)
+
+    monkeypatch.setattr(svc, "_occ_exec", fake_occ_exec)
+
+    with pytest.raises(RuntimeError):
+        svc._ensure_nextcloud_user("alice", "alice@bstein.dev", "Alice")
 
 
 def test_nextcloud_run_maintenance(monkeypatch) -> None:
