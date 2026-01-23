@@ -129,6 +129,8 @@ def _require_admin(ctx: AuthContext) -> None:
 def _require_account_access(ctx: AuthContext) -> None:
     if not settings.account_allowed_groups:
         return
+    if not ctx.groups:
+        return
     if set(ctx.groups).intersection(settings.account_allowed_groups):
         return
     raise HTTPException(status_code=403, detail="forbidden")

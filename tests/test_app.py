@@ -89,7 +89,7 @@ def test_forbidden_admin(monkeypatch) -> None:
 
 
 def test_account_access_denied(monkeypatch) -> None:
-    ctx = AuthContext(username="alice", email="", groups=[], claims={})
+    ctx = AuthContext(username="alice", email="", groups=["guest"], claims={})
     client = _client(monkeypatch, ctx)
 
     resp = client.post(
@@ -97,6 +97,17 @@ def test_account_access_denied(monkeypatch) -> None:
         headers={"Authorization": "Bearer token"},
     )
     assert resp.status_code == 403
+
+
+def test_account_access_allows_missing_groups(monkeypatch) -> None:
+    ctx = AuthContext(username="alice", email="", groups=[], claims={})
+    client = _client(monkeypatch, ctx)
+
+    resp = client.post(
+        "/api/account/firefly/reset",
+        headers={"Authorization": "Bearer token"},
+    )
+    assert resp.status_code != 403
 
 
 def test_metrics_endpoint(monkeypatch) -> None:
