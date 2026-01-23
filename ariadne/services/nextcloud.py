@@ -531,6 +531,15 @@ class NextcloudService:
             self._sync_user_mail(user, counters)
 
         summary = counters.summary()
+        summary_payload = {
+            "processed": summary.processed,
+            "created": summary.created,
+            "updated": summary.updated,
+            "deleted": summary.deleted,
+            "skipped": summary.skipped,
+            "failures": summary.failures,
+            "detail": summary.detail,
+        }
 
         logger.info(
             "nextcloud mail sync finished",
@@ -547,7 +556,7 @@ class NextcloudService:
             },
         )
 
-        return {"status": counters.status(), "summary": summary, "detail": summary.detail}
+        return {"status": counters.status(), "summary": summary_payload, "detail": summary.detail}
 
     def _run_shell(self, script: str, check: bool = True) -> None:
         self._executor.exec(

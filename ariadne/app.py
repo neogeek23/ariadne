@@ -778,6 +778,40 @@ def reset_firefly_password(ctx: AuthContext = Depends(_require_auth)) -> JSONRes
         return _run_password_reset(request)
 
 
+@app.post("/api/account/firefly/rotation/check")
+def firefly_rotation_check(ctx: AuthContext = Depends(_require_auth)) -> JSONResponse:
+    _require_account_access(ctx)
+    if not keycloak_admin.ready():
+        raise HTTPException(status_code=503, detail="server not configured")
+
+    username = ctx.username or ""
+    if not username:
+        raise HTTPException(status_code=400, detail="missing username")
+
+    with task_context("account.firefly_rotation_check"):
+        result = firefly.check_rotation_for_user(username)
+        if result.get("status") == "error":
+            raise HTTPException(status_code=502, detail=result.get("detail") or "firefly rotation check failed")
+        return JSONResponse(result)
+
+
+@app.post("/api/account/wger/rotation/check")
+def wger_rotation_check(ctx: AuthContext = Depends(_require_auth)) -> JSONResponse:
+    _require_account_access(ctx)
+    if not keycloak_admin.ready():
+        raise HTTPException(status_code=503, detail="server not configured")
+
+    username = ctx.username or ""
+    if not username:
+        raise HTTPException(status_code=400, detail="missing username")
+
+    with task_context("account.wger_rotation_check"):
+        result = wger.check_rotation_for_user(username)
+        if result.get("status") == "error":
+            raise HTTPException(status_code=502, detail=result.get("detail") or "wger rotation check failed")
+        return JSONResponse(result)
+
+
 @app.post("/api/account/nextcloud/mail/sync")
 async def nextcloud_mail_sync(request: Request, ctx: AuthContext = Depends(_require_auth)) -> JSONResponse:
     _require_account_access(ctx)

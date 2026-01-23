@@ -81,6 +81,49 @@ def test_nextcloud_sync_mail_no_user(monkeypatch) -> None:
     assert result["status"] == "ok"
 
 
+def test_firefly_check_rotation_marks_rotated(monkeypatch) -> None:
+    dummy = types.SimpleNamespace(
+        firefly_namespace="finance",
+        firefly_pod_label="app=firefly",
+        firefly_container="firefly",
+        firefly_user_sync_wait_timeout_sec=60.0,
+        mailu_domain="bstein.dev",
+    )
+    monkeypatch.setattr("ariadne.services.firefly.settings", dummy)
+
+    calls: list[tuple[str, str, str]] = []
+
+    class DummyAdmin:
+        def ready(self) -> bool:
+            return True
+
+        def find_user(self, username: str):
+            return {"id": "1", "username": username, "attributes": {}}
+
+        def get_user(self, user_id: str):
+            return {
+                "id": user_id,
+                "username": "alice",
+                "attributes": {
+                    "mailu_email": ["alice@bstein.dev"],
+                    "firefly_password": ["pw"],
+                },
+            }
+
+        def set_user_attribute(self, username: str, key: str, value: str) -> None:
+            calls.append((username, key, value))
+
+    monkeypatch.setattr("ariadne.services.firefly.keycloak_admin", DummyAdmin())
+
+    svc = FireflyService()
+    monkeypatch.setattr(svc, "check_password", lambda *_args, **_kwargs: {"status": "mismatch"})
+
+    result = svc.check_rotation_for_user("alice")
+    assert result["status"] == "ok"
+    assert result["rotated"] is True
+    assert any(key == "firefly_password_rotated_at" for _user, key, _value in calls)
+
+
 def test_wger_sync_user_exec(monkeypatch) -> None:
     dummy = types.SimpleNamespace(
         wger_namespace="health",
@@ -184,6 +227,52 @@ def test_wger_sync_users(monkeypatch) -> None:
     assert result["status"] == "ok"
     assert any(key == "wger_password" for _user, key, _value in calls)
     assert any(key == "wger_password_updated_at" for _user, key, _value in calls)
+
+
+def test_wger_check_rotation_marks_rotated(monkeypatch) -> None:
+    dummy = types.SimpleNamespace(
+        wger_namespace="health",
+        wger_user_sync_wait_timeout_sec=60.0,
+        wger_pod_label="app=wger",
+        wger_container="wger",
+        wger_admin_username="admin",
+        wger_admin_password="pw",
+        wger_admin_email="admin@bstein.dev",
+        mailu_domain="bstein.dev",
+    )
+    monkeypatch.setattr("ariadne.services.wger.settings", dummy)
+
+    calls: list[tuple[str, str, str]] = []
+
+    class DummyAdmin:
+        def ready(self) -> bool:
+            return True
+
+        def find_user(self, username: str):
+            return {"id": "1", "username": username, "attributes": {}}
+
+        def get_user(self, user_id: str):
+            return {
+                "id": user_id,
+                "username": "alice",
+                "attributes": {
+                    "mailu_email": ["alice@bstein.dev"],
+                    "wger_password": ["pw"],
+                },
+            }
+
+        def set_user_attribute(self, username: str, key: str, value: str) -> None:
+            calls.append((username, key, value))
+
+    monkeypatch.setattr("ariadne.services.wger.keycloak_admin", DummyAdmin())
+
+    svc = WgerService()
+    monkeypatch.setattr(svc, "check_password", lambda *_args, **_kwargs: {"status": "mismatch"})
+
+    result = svc.check_rotation_for_user("alice")
+    assert result["status"] == "ok"
+    assert result["rotated"] is True
+    assert any(key == "wger_password_rotated_at" for _user, key, _value in calls)
 
 
 def test_wger_sync_marks_rotated(monkeypatch) -> None:

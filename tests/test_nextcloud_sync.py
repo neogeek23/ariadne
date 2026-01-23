@@ -72,7 +72,7 @@ def test_nextcloud_sync_mail_create(monkeypatch) -> None:
     result = svc.sync_mail()
     assert result["status"] == "ok"
     summary = result["summary"]
-    assert summary.created == 1
+    assert summary["created"] == 1
     assert any("mail:account:create" in call[0] for call in occ_calls)
 
 
@@ -153,8 +153,8 @@ def test_nextcloud_sync_mail_update_and_delete(monkeypatch) -> None:
     result = svc.sync_mail()
     assert result["status"] == "ok"
     summary = result["summary"]
-    assert summary.updated == 1
-    assert summary.deleted == 1
+    assert summary["updated"] == 1
+    assert summary["deleted"] == 1
     assert any("mail:account:update" in call[0] for call in occ_calls)
 
 

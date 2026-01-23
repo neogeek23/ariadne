@@ -429,6 +429,31 @@ class WgerService:
             settings.wger_container,
         )
 
+    def check_rotation_for_user(self, username: str) -> dict[str, Any]:
+        username = (username or "").strip()
+        if not username:
+            return {"status": "error", "detail": "missing username"}
+        if not keycloak_admin.ready():
+            return {"status": "error", "detail": "keycloak admin not configured"}
+
+        user = keycloak_admin.find_user(username)
+        if not isinstance(user, dict):
+            return {"status": "error", "detail": "user not found"}
+        user_id = user.get("id") if isinstance(user.get("id"), str) else ""
+        if not user_id:
+            return {"status": "error", "detail": "missing user id"}
+        full = keycloak_admin.get_user(user_id)
+        prepared = _build_sync_input(full)
+        if isinstance(prepared, UserSyncOutcome):
+            return {"status": prepared.status, "detail": prepared.detail or ""}
+
+        outcome = self._rotation_outcome(prepared)
+        if outcome.status == "synced":
+            return {"status": "ok", "rotated": True}
+        if outcome.status == "skipped":
+            return {"status": "ok", "rotated": False}
+        return {"status": "error", "detail": outcome.detail or "rotation check failed"}
+
     def sync_user(self, username: str, email: str, password: str, wait: bool = True) -> dict[str, Any]:
         username = (username or "").strip()
         if not username:
