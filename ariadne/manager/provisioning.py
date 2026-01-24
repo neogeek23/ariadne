@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+import re
 import threading
 import time
 from typing import Any
@@ -31,6 +32,21 @@ WGER_PASSWORD_UPDATED_ATTR = "wger_password_updated_at"
 FIREFLY_PASSWORD_ATTR = "firefly_password"
 FIREFLY_PASSWORD_UPDATED_ATTR = "firefly_password_updated_at"
 VAULTWARDEN_GRANDFATHERED_FLAG = "vaultwarden_grandfathered"
+_RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+_RETRYABLE_TOKENS = (
+    "timeout",
+    "temporar",
+    "rate limited",
+    "mailbox not ready",
+    "connection refused",
+    "connection reset",
+    "network is unreachable",
+    "dns",
+    "name resolution",
+    "service unavailable",
+    "bad gateway",
+    "gateway timeout",
+)
 
 logger = get_logger(__name__)
 
@@ -457,6 +473,39 @@ class ProvisioningManager:
         self._upsert_task(conn, request_code, task, "pending", detail)
         self._record_task(request_code, task, "pending", detail, started)
 
+    def _is_retryable_detail(self, detail: str) -> bool:
+        if not detail:
+            return False
+        detail_lower = detail.lower()
+        match = re.match(r"^http\s+(\d{3})", detail_lower)
+        if match:
+            try:
+                code = int(match.group(1))
+            except ValueError:
+                code = 0
+            if code in _RETRYABLE_HTTP_CODES:
+                return True
+        return any(token in detail_lower for token in _RETRYABLE_TOKENS)
+
+    def _retryable_detail(self, detail: str) -> str:
+        cleaned = detail.strip() if isinstance(detail, str) else ""
+        if not cleaned:
+            return "retryable: temporary failure"
+        return f"retryable: {cleaned}"
+
+    def _task_fail(
+        self,
+        conn,
+        request_code: str,
+        task: str,
+        detail: str,
+        started: datetime,
+    ) -> None:
+        if self._is_retryable_detail(detail):
+            self._task_pending(conn, request_code, task, self._retryable_detail(detail), started)
+            return
+        self._task_error(conn, request_code, task, detail, started)
+
     def _vaultwarden_rate_limit_detail(self) -> tuple[str, datetime]:
         retry_at = datetime.now(timezone.utc) + timedelta(
             seconds=float(settings.vaultwarden_admin_rate_limit_backoff_sec)
@@ -643,7 +692,7 @@ class ProvisioningManager:
             return True
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to ensure user")
-            self._task_error(conn, ctx.request_code, "keycloak_user", detail, start)
+            self._task_fail(conn, ctx.request_code, "keycloak_user", detail, start)
             return False
 
     def _ensure_keycloak_password(self, conn, ctx: RequestContext) -> None:
@@ -679,7 +728,7 @@ class ProvisioningManager:
                 raise RuntimeError("initial password missing")
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to set password")
-            self._task_error(conn, ctx.request_code, "keycloak_password", detail, start)
+            self._task_fail(conn, ctx.request_code, "keycloak_password", detail, start)
 
     def _ensure_keycloak_groups(self, conn, ctx: RequestContext) -> None:
         start = datetime.now(timezone.utc)
@@ -694,7 +743,7 @@ class ProvisioningManager:
             self._task_ok(conn, ctx.request_code, "keycloak_groups", None, start)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to add groups")
-            self._task_error(conn, ctx.request_code, "keycloak_groups", detail, start)
+            self._task_fail(conn, ctx.request_code, "keycloak_groups", detail, start)
 
     def _ensure_mailu_app_password(self, conn, ctx: RequestContext) -> None:
         start = datetime.now(timezone.utc)
@@ -707,7 +756,7 @@ class ProvisioningManager:
             self._task_ok(conn, ctx.request_code, "mailu_app_password", None, start)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to set mail password")
-            self._task_error(conn, ctx.request_code, "mailu_app_password", detail, start)
+            self._task_fail(conn, ctx.request_code, "mailu_app_password", detail, start)
 
     def _sync_mailu(self, conn, ctx: RequestContext) -> bool:
         start = datetime.now(timezone.utc)
@@ -727,7 +776,7 @@ class ProvisioningManager:
             return True
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to sync mailu")
-            self._task_error(conn, ctx.request_code, "mailu_sync", detail, start)
+            self._task_fail(conn, ctx.request_code, "mailu_sync", detail, start)
             return False
 
     def _sync_nextcloud_mail(self, conn, ctx: RequestContext) -> None:
@@ -749,10 +798,10 @@ class ProvisioningManager:
             if not detail and isinstance(result, dict):
                 detail = str(result.get("detail") or "")
             detail = detail or str(status_val)
-            self._task_error(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
+            self._task_fail(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to sync nextcloud")
-            self._task_error(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
+            self._task_fail(conn, ctx.request_code, "nextcloud_mail_sync", detail, start)
 
     def _ensure_wger_account(self, conn, ctx: RequestContext) -> None:
         start = datetime.now(timezone.utc)
@@ -779,7 +828,7 @@ class ProvisioningManager:
             self._task_ok(conn, ctx.request_code, "wger_account", None, start)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to provision wger")
-            self._task_error(conn, ctx.request_code, "wger_account", detail, start)
+            self._task_fail(conn, ctx.request_code, "wger_account", detail, start)
 
     def _ensure_firefly_account(self, conn, ctx: RequestContext) -> None:
         start = datetime.now(timezone.utc)
@@ -804,7 +853,7 @@ class ProvisioningManager:
             self._task_ok(conn, ctx.request_code, "firefly_account", None, start)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to provision firefly")
-            self._task_error(conn, ctx.request_code, "firefly_account", detail, start)
+            self._task_fail(conn, ctx.request_code, "firefly_account", detail, start)
 
     def _handle_vaultwarden_grandfathered(self, conn, ctx: RequestContext, start: datetime) -> None:
         lookup = vaultwarden.find_user_by_email(ctx.contact_email)
@@ -827,7 +876,7 @@ class ProvisioningManager:
             )
             return
         detail = lookup.detail or lookup.status
-        self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)
+        self._task_fail(conn, ctx.request_code, "vaultwarden_invite", detail, start)
 
     def _ensure_vaultwarden_invite(self, conn, ctx: RequestContext) -> None:
         start = datetime.now(timezone.utc)
@@ -859,7 +908,7 @@ class ProvisioningManager:
             self._set_vaultwarden_attrs(ctx.username, ctx.mailu_email, status)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to provision vaultwarden")
-            self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)
+            self._task_fail(conn, ctx.request_code, "vaultwarden_invite", detail, start)
 
     def _send_welcome_email(self, request_code: str, username: str, contact_email: str) -> None:
         if not settings.welcome_email_enabled:

@@ -628,6 +628,62 @@ async def deny_access_request(
         return JSONResponse({"ok": True, "request_code": row.get("request_code")})
 
 
+@app.post("/api/access/requests/{request_code}/retry")
+def retry_access_request(request_code: str) -> JSONResponse:
+    code = (request_code or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="request_code is required")
+    if not keycloak_admin.ready():
+        raise HTTPException(status_code=503, detail="server not configured")
+
+    try:
+        row = portal_db.fetchone(
+            "SELECT status FROM access_requests WHERE request_code = %s",
+            (code,),
+        )
+    except Exception:
+        raise HTTPException(status_code=502, detail="failed to load request")
+
+    if not row:
+        raise HTTPException(status_code=404, detail="not found")
+
+    status = (row.get("status") or "").strip()
+    if status not in {"accounts_building", "approved"}:
+        raise HTTPException(status_code=409, detail="request not retryable")
+
+    try:
+        portal_db.execute(
+            "UPDATE access_requests SET provision_attempted_at = NULL WHERE request_code = %s",
+            (code,),
+        )
+        portal_db.execute(
+            """
+            UPDATE access_request_tasks
+            SET status = 'pending',
+                detail = 'retry requested',
+                updated_at = NOW()
+            WHERE request_code = %s AND status = 'error'
+            """,
+            (code,),
+        )
+    except Exception:
+        raise HTTPException(status_code=502, detail="failed to update retry state")
+
+    threading.Thread(
+        target=provisioning.provision_access_request,
+        args=(code,),
+        daemon=True,
+    ).start()
+    _record_event(
+        "access_request_retry",
+        {
+            "request_code": code,
+            "status": "ok",
+        },
+    )
+    return JSONResponse({"ok": True, "request_code": code})
+
+
 @app.post("/api/account/mailu/rotate")
 def rotate_mailu_password(ctx: AuthContext = Depends(_require_auth)) -> JSONResponse:
     _require_account_access(ctx)

@@ -110,6 +110,45 @@ def test_account_access_allows_missing_groups(monkeypatch) -> None:
     assert resp.status_code != 403
 
 
+def test_retry_access_request_ok(monkeypatch) -> None:
+    ctx = AuthContext(username="", email="", groups=[], claims={})
+    client = _client(monkeypatch, ctx)
+    executed = []
+    invoked = {}
+
+    monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *_args, **_kwargs: {"status": "accounts_building"})
+    monkeypatch.setattr(app_module.portal_db, "execute", lambda query, params=None: executed.append((query, params)))
+    monkeypatch.setattr(app_module.provisioning, "provision_access_request", lambda code: invoked.setdefault("code", code))
+    monkeypatch.setattr(app_module, "_record_event", lambda *args, **kwargs: None)
+
+    resp = client.post("/api/access/requests/REQ123/retry")
+    assert resp.status_code == 200
+    assert resp.json()["request_code"] == "REQ123"
+    assert invoked["code"] == "REQ123"
+    assert any("provision_attempted_at" in query for query, _params in executed)
+
+
+def test_retry_access_request_not_found(monkeypatch) -> None:
+    ctx = AuthContext(username="", email="", groups=[], claims={})
+    client = _client(monkeypatch, ctx)
+    monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *_args, **_kwargs: None)
+
+    resp = client.post("/api/access/requests/REQ123/retry")
+    assert resp.status_code == 404
+
+
+def test_retry_access_request_not_retryable(monkeypatch) -> None:
+    ctx = AuthContext(username="", email="", groups=[], claims={})
+    client = _client(monkeypatch, ctx)
+    monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
+    monkeypatch.setattr(app_module.portal_db, "fetchone", lambda *_args, **_kwargs: {"status": "ready"})
+
+    resp = client.post("/api/access/requests/REQ123/retry")
+    assert resp.status_code == 409
+
+
 def test_metrics_endpoint(monkeypatch) -> None:
     ctx = AuthContext(username="", email="", groups=[], claims={})
     client = _client(monkeypatch, ctx)

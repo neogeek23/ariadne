@@ -809,6 +809,15 @@ def test_provisioning_task_helpers() -> None:
     assert manager._all_tasks_ok(Conn(), "REQ", ["b"]) is False
 
 
+def test_provisioning_retryable_detail_detection() -> None:
+    manager = prov.ProvisioningManager(DummyDB({}, locked=True), DummyStorage())
+    assert manager._is_retryable_detail("timeout") is True
+    assert manager._is_retryable_detail("http 503: service unavailable") is True
+    assert manager._is_retryable_detail("mailbox not ready") is True
+    assert manager._is_retryable_detail("invalid credentials") is False
+    assert manager._retryable_detail("timeout").startswith("retryable:")
+
+
 def test_provisioning_ensure_task_rows_empty() -> None:
     manager = prov.ProvisioningManager(DummyDB({}), DummyStorage())
     manager._ensure_task_rows(DummyConn({}, locked=True), "REQ", [])
