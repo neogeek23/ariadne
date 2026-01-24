@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import types
 
 from ariadne.manager import provisioning as prov
-from ariadne.services.vaultwarden import VaultwardenInvite
+from ariadne.services.vaultwarden import VaultwardenInvite, VaultwardenLookup
 
 
 class DummyResult:
@@ -1505,6 +1505,110 @@ def test_provisioning_vaultwarden_attribute_failure(monkeypatch) -> None:
 
     outcome = prov.ProvisioningManager(DummyDB(row), DummyStorage()).provision_access_request("REQ_VAULT")
     assert outcome.status == "accounts_building"
+
+
+def test_provisioning_vaultwarden_rate_limited(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        mailu_domain="bstein.dev",
+        mailu_sync_url="",
+        mailu_mailbox_wait_timeout_sec=1.0,
+        vaultwarden_admin_rate_limit_backoff_sec=600.0,
+        provision_retry_cooldown_sec=0.0,
+    )
+    monkeypatch.setattr(prov, "settings", dummy_settings)
+    monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
+    monkeypatch.setattr(prov.mailu, "wait_for_mailbox", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        prov.vaultwarden,
+        "invite_user",
+        lambda _email: VaultwardenInvite(False, "rate_limited", "vaultwarden rate limited"),
+    )
+
+    row = {
+        "username": "alice",
+        "contact_email": "alice@example.com",
+        "email_verified_at": datetime.now(timezone.utc),
+        "status": "accounts_building",
+        "initial_password": "temp",
+        "initial_password_revealed_at": None,
+        "provision_attempted_at": None,
+        "approval_flags": [],
+    }
+    manager = prov.ProvisioningManager(DummyDB(row), DummyStorage())
+    ctx = prov.RequestContext(
+        request_code="REQ_RATE",
+        username="alice",
+        first_name="",
+        last_name="",
+        contact_email="alice@example.com",
+        email_verified_at=row["email_verified_at"],
+        status="accounts_building",
+        initial_password="temp",
+        revealed_at=None,
+        attempted_at=None,
+        approval_flags=[],
+        user_id="1",
+        mailu_email="alice@bstein.dev",
+    )
+    conn = DummyConn(row)
+    manager._ensure_vaultwarden_invite(conn, ctx)
+
+    inserts = [params for query, params in conn.executed if "access_request_tasks" in query]
+    assert any(params[2] == "pending" and "rate limited until" in (params[3] or "") for params in inserts)
+
+
+def test_provisioning_vaultwarden_grandfathered(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        mailu_domain="bstein.dev",
+        mailu_sync_url="",
+        mailu_mailbox_wait_timeout_sec=1.0,
+        vaultwarden_admin_rate_limit_backoff_sec=600.0,
+        provision_retry_cooldown_sec=0.0,
+    )
+    monkeypatch.setattr(prov, "settings", dummy_settings)
+    monkeypatch.setattr(prov, "keycloak_admin", DummyAdmin())
+    monkeypatch.setattr(
+        prov.vaultwarden,
+        "find_user_by_email",
+        lambda _email: VaultwardenLookup(True, "present", "user found"),
+    )
+    monkeypatch.setattr(
+        prov.vaultwarden,
+        "invite_user",
+        lambda _email: (_ for _ in ()).throw(RuntimeError("invite should not run")),
+    )
+
+    row = {
+        "username": "legacy",
+        "contact_email": "legacy@example.com",
+        "email_verified_at": datetime.now(timezone.utc),
+        "status": "accounts_building",
+        "initial_password": "temp",
+        "initial_password_revealed_at": None,
+        "provision_attempted_at": None,
+        "approval_flags": [prov.VAULTWARDEN_GRANDFATHERED_FLAG],
+    }
+    manager = prov.ProvisioningManager(DummyDB(row), DummyStorage())
+    ctx = prov.RequestContext(
+        request_code="REQ_GRANDFATHER",
+        username="legacy",
+        first_name="",
+        last_name="",
+        contact_email="legacy@example.com",
+        email_verified_at=row["email_verified_at"],
+        status="accounts_building",
+        initial_password="temp",
+        revealed_at=None,
+        attempted_at=None,
+        approval_flags=row["approval_flags"],
+        user_id="1",
+        mailu_email="legacy@bstein.dev",
+    )
+    conn = DummyConn(row)
+    manager._ensure_vaultwarden_invite(conn, ctx)
+
+    inserts = [params for query, params in conn.executed if "access_request_tasks" in query]
+    assert any(params[2] == "ok" and params[3] == "grandfathered" for params in inserts)
 
 
 def test_provisioning_complete_event_failure(monkeypatch) -> None:

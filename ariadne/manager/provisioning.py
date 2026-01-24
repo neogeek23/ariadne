@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import threading
 import time
@@ -30,6 +30,7 @@ WGER_PASSWORD_ATTR = "wger_password"
 WGER_PASSWORD_UPDATED_ATTR = "wger_password_updated_at"
 FIREFLY_PASSWORD_ATTR = "firefly_password"
 FIREFLY_PASSWORD_UPDATED_ATTR = "firefly_password_updated_at"
+VAULTWARDEN_GRANDFATHERED_FLAG = "vaultwarden_grandfathered"
 
 logger = get_logger(__name__)
 
@@ -445,6 +446,70 @@ class ProvisioningManager:
         self._upsert_task(conn, request_code, task, "error", detail)
         self._record_task(request_code, task, "error", detail, started)
 
+    def _task_pending(
+        self,
+        conn,
+        request_code: str,
+        task: str,
+        detail: str,
+        started: datetime,
+    ) -> None:
+        self._upsert_task(conn, request_code, task, "pending", detail)
+        self._record_task(request_code, task, "pending", detail, started)
+
+    def _vaultwarden_rate_limit_detail(self) -> tuple[str, datetime]:
+        retry_at = datetime.now(timezone.utc) + timedelta(
+            seconds=float(settings.vaultwarden_admin_rate_limit_backoff_sec)
+        )
+        retry_iso = retry_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return f"rate limited until {retry_iso}", retry_at
+
+    @staticmethod
+    def _parse_retry_at(detail: str) -> datetime | None:
+        prefix = "rate limited until "
+        if not isinstance(detail, str) or not detail.startswith(prefix):
+            return None
+        ts = detail[len(prefix) :].strip()
+        for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%z"):
+            try:
+                parsed = datetime.strptime(ts, fmt)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed
+            except ValueError:
+                continue
+        return None
+
+    def _vaultwarden_retry_due(self, conn, request_code: str) -> bool:
+        row = conn.execute(
+            """
+            SELECT status, detail
+            FROM access_request_tasks
+            WHERE request_code = %s AND task = 'vaultwarden_invite'
+            """,
+            (request_code,),
+        ).fetchone()
+        if not isinstance(row, dict):
+            return True
+        if row.get("status") != "pending":
+            return True
+        retry_at = self._parse_retry_at(row.get("detail") or "")
+        if not retry_at:
+            return True
+        return datetime.now(timezone.utc) >= retry_at
+
+    @staticmethod
+    def _set_vaultwarden_attrs(username: str, email: str, status: str) -> None:
+        if not username or not email or not status:
+            return
+        try:
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            keycloak_admin.set_user_attribute(username, "vaultwarden_email", email)
+            keycloak_admin.set_user_attribute(username, "vaultwarden_status", status)
+            keycloak_admin.set_user_attribute(username, "vaultwarden_synced_at", now_iso)
+        except Exception:
+            return
+
     def _ready_for_retry(self, ctx: RequestContext) -> bool:
         if ctx.status != "accounts_building":
             return True
@@ -741,9 +806,37 @@ class ProvisioningManager:
             detail = safe_error_detail(exc, "failed to provision firefly")
             self._task_error(conn, ctx.request_code, "firefly_account", detail, start)
 
+    def _handle_vaultwarden_grandfathered(self, conn, ctx: RequestContext, start: datetime) -> None:
+        lookup = vaultwarden.find_user_by_email(ctx.contact_email)
+        if lookup.status == "rate_limited":
+            detail, _ = self._vaultwarden_rate_limit_detail()
+            self._task_pending(conn, ctx.request_code, "vaultwarden_invite", detail, start)
+            self._set_vaultwarden_attrs(ctx.username, ctx.contact_email, "rate_limited")
+            return
+        if lookup.ok and lookup.status == "present":
+            self._task_ok(conn, ctx.request_code, "vaultwarden_invite", "grandfathered", start)
+            self._set_vaultwarden_attrs(ctx.username, ctx.contact_email, "grandfathered")
+            return
+        if lookup.ok and lookup.status == "missing":
+            self._task_error(
+                conn,
+                ctx.request_code,
+                "vaultwarden_invite",
+                "vaultwarden account not found for recovery email",
+                start,
+            )
+            return
+        detail = lookup.detail or lookup.status
+        self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)
+
     def _ensure_vaultwarden_invite(self, conn, ctx: RequestContext) -> None:
         start = datetime.now(timezone.utc)
         try:
+            if not self._vaultwarden_retry_due(conn, ctx.request_code):
+                return
+            if VAULTWARDEN_GRANDFATHERED_FLAG in ctx.approval_flags:
+                self._handle_vaultwarden_grandfathered(conn, ctx, start)
+                return
             if not mailu.wait_for_mailbox(ctx.mailu_email, settings.mailu_mailbox_wait_timeout_sec):
                 try:
                     mailu.sync(reason="ariadne_vaultwarden_retry", force=True)
@@ -755,17 +848,15 @@ class ProvisioningManager:
             result = vaultwarden.invite_user(ctx.mailu_email)
             if result.ok:
                 self._task_ok(conn, ctx.request_code, "vaultwarden_invite", result.status, start)
+            elif result.status == "rate_limited":
+                detail, _ = self._vaultwarden_rate_limit_detail()
+                self._task_pending(conn, ctx.request_code, "vaultwarden_invite", detail, start)
             else:
                 detail = result.detail or result.status
                 self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)
 
-            try:
-                now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                keycloak_admin.set_user_attribute(ctx.username, "vaultwarden_email", ctx.mailu_email)
-                keycloak_admin.set_user_attribute(ctx.username, "vaultwarden_status", result.status)
-                keycloak_admin.set_user_attribute(ctx.username, "vaultwarden_synced_at", now_iso)
-            except Exception:
-                pass
+            status = result.status if result.status != "rate_limited" else "rate_limited"
+            self._set_vaultwarden_attrs(ctx.username, ctx.mailu_email, status)
         except Exception as exc:
             detail = safe_error_detail(exc, "failed to provision vaultwarden")
             self._task_error(conn, ctx.request_code, "vaultwarden_invite", detail, start)

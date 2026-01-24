@@ -25,6 +25,13 @@ class VaultwardenInvite:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class VaultwardenLookup:
+    ok: bool
+    status: str
+    detail: str = ""
+
+
 class VaultwardenService:
     def __init__(self) -> None:
         self._admin_lock = threading.Lock()
@@ -102,6 +109,33 @@ class VaultwardenService:
                 result = VaultwardenInvite(ok=False, status="error", detail=message)
         return result
 
+    def _lookup_via(self, base_url: str, email: str) -> VaultwardenLookup | None:
+        if not base_url:
+            return None
+        try:
+            session = self._admin_session(base_url)
+            resp = session.get("/admin/users")
+            if resp.status_code == HTTP_TOO_MANY_REQUESTS:
+                self._rate_limited_until = time.time() + float(settings.vaultwarden_admin_rate_limit_backoff_sec)
+                return VaultwardenLookup(ok=False, status="rate_limited", detail="vaultwarden rate limited")
+            resp.raise_for_status()
+            users = resp.json()
+            if not isinstance(users, list):
+                return VaultwardenLookup(ok=False, status="error", detail="unexpected users response")
+            target = email.lower()
+            for entry in users:
+                if not isinstance(entry, dict):
+                    continue
+                user_email = entry.get("email")
+                if isinstance(user_email, str) and user_email.lower() == target:
+                    return VaultwardenLookup(ok=True, status="present", detail="user found")
+            return VaultwardenLookup(ok=True, status="missing", detail="user missing")
+        except Exception as exc:
+            message = str(exc)
+            if "rate limited" in message.lower():
+                return VaultwardenLookup(ok=False, status="rate_limited", detail="vaultwarden rate limited")
+            return VaultwardenLookup(ok=False, status="error", detail=message)
+
     def invite_user(self, email: str) -> VaultwardenInvite:
         email = self._normalize_email(email)
         if not email:
@@ -121,6 +155,30 @@ class VaultwardenService:
             last_error = result.detail or last_error
 
         return VaultwardenInvite(ok=False, status="error", detail=last_error or "failed to invite")
+
+    def find_user_by_email(self, email: str) -> VaultwardenLookup:
+        email = self._normalize_email(email)
+        if not email:
+            return VaultwardenLookup(ok=False, status="invalid_email", detail="email invalid")
+        if self._rate_limited_until and time.time() < self._rate_limited_until:
+            return VaultwardenLookup(ok=False, status="rate_limited", detail="vaultwarden rate limited")
+
+        last_error = ""
+        for candidate in self._candidate_urls():
+            result = self._lookup_via(candidate, email)
+            if not result:
+                continue
+            if result.ok:
+                return result
+            if result.status == "rate_limited":
+                return result
+            last_error = result.detail or last_error
+
+        return VaultwardenLookup(
+            ok=False,
+            status="error",
+            detail=last_error or "failed to lookup user",
+        )
 
     def _admin_session(self, base_url: str) -> httpx.Client:
         now = time.time()

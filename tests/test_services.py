@@ -31,12 +31,18 @@ class DummyExecutor:
 
 
 class DummyResponse:
-    def __init__(self, status_code=200, text=""):
+    def __init__(self, status_code=200, text="", json_data=None):
         self.status_code = status_code
         self.text = text
+        self._json_data = json_data
 
     def raise_for_status(self):
         return None
+
+    def json(self):
+        if self._json_data is None:
+            raise ValueError("no json data")
+        return self._json_data
 
 
 class DummyVaultwardenClient:
@@ -49,6 +55,13 @@ class DummyVaultwardenClient:
         resp = self.responses.get(path)
         if resp is None:
             resp = DummyResponse(200, "")
+        return resp
+
+    def get(self, path):
+        self.calls.append((path, None, None))
+        resp = self.responses.get(path)
+        if resp is None:
+            resp = DummyResponse(200, "", json_data=[])
         return resp
 
     def close(self):
@@ -923,6 +936,60 @@ def test_vaultwarden_invite_rate_limited_short_circuit() -> None:
     svc._rate_limited_until = time.time() + 60
     result = svc.invite_user("alice@bstein.dev")
     assert result.status == "rate_limited"
+
+
+def test_vaultwarden_lookup_user_present(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        vaultwarden_namespace="vaultwarden",
+        vaultwarden_admin_secret_name="vaultwarden-admin",
+        vaultwarden_admin_secret_key="ADMIN_TOKEN",
+        vaultwarden_admin_rate_limit_backoff_sec=600,
+        vaultwarden_admin_session_ttl_sec=900,
+        vaultwarden_service_host="vaultwarden-service.vaultwarden.svc.cluster.local",
+        vaultwarden_pod_label="app=vaultwarden",
+        vaultwarden_pod_port=80,
+    )
+    client = DummyVaultwardenClient()
+    client.responses["/admin/users"] = DummyResponse(200, "", json_data=[{"email": "alice@bstein.dev"}])
+
+    monkeypatch.setattr("ariadne.services.vaultwarden.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.vaultwarden.get_secret_value", lambda *args, **kwargs: "token")
+    monkeypatch.setattr("ariadne.services.vaultwarden.httpx.Client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(
+        "ariadne.services.vaultwarden.VaultwardenService._find_pod_ip",
+        staticmethod(lambda *args, **kwargs: "127.0.0.1"),
+    )
+
+    svc = VaultwardenService()
+    result = svc.find_user_by_email("alice@bstein.dev")
+    assert result.status == "present"
+
+
+def test_vaultwarden_lookup_user_missing(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        vaultwarden_namespace="vaultwarden",
+        vaultwarden_admin_secret_name="vaultwarden-admin",
+        vaultwarden_admin_secret_key="ADMIN_TOKEN",
+        vaultwarden_admin_rate_limit_backoff_sec=600,
+        vaultwarden_admin_session_ttl_sec=900,
+        vaultwarden_service_host="vaultwarden-service.vaultwarden.svc.cluster.local",
+        vaultwarden_pod_label="app=vaultwarden",
+        vaultwarden_pod_port=80,
+    )
+    client = DummyVaultwardenClient()
+    client.responses["/admin/users"] = DummyResponse(200, "", json_data=[{"email": "bob@bstein.dev"}])
+
+    monkeypatch.setattr("ariadne.services.vaultwarden.settings", dummy_settings)
+    monkeypatch.setattr("ariadne.services.vaultwarden.get_secret_value", lambda *args, **kwargs: "token")
+    monkeypatch.setattr("ariadne.services.vaultwarden.httpx.Client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(
+        "ariadne.services.vaultwarden.VaultwardenService._find_pod_ip",
+        staticmethod(lambda *args, **kwargs: "127.0.0.1"),
+    )
+
+    svc = VaultwardenService()
+    result = svc.find_user_by_email("alice@bstein.dev")
+    assert result.status == "missing"
 
 
 def test_vaultwarden_invite_handles_admin_exception(monkeypatch) -> None:
