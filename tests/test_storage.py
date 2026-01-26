@@ -343,3 +343,24 @@ def test_update_schedule_state_executes() -> None:
         )
     )
     assert db.executed
+
+
+def test_record_cluster_state_executes() -> None:
+    db = DummyDB()
+    storage = Storage(db)
+    storage.record_cluster_state({"ok": True})
+    assert db.executed
+
+
+def test_prune_cluster_state_skips_zero() -> None:
+    db = DummyDB()
+    storage = Storage(db)
+    storage.prune_cluster_state(0)
+    assert not db.executed
+
+
+def test_latest_cluster_state_parses_json() -> None:
+    db = DummyDB(row={"snapshot": "{\"ok\": true}", "created_at": datetime.now()})
+    storage = Storage(db)
+    snapshot = storage.latest_cluster_state()
+    assert snapshot == {"ok": True}

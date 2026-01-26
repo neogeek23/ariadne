@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from prometheus_client import Counter, Gauge, Histogram
 
 
@@ -47,6 +49,27 @@ ACCESS_REQUESTS = Gauge(
     ["status"],
 )
 
+CLUSTER_STATE_LAST_TS = Gauge(
+    "ariadne_cluster_state_timestamp_seconds",
+    "Last cluster state snapshot timestamp",
+)
+CLUSTER_STATE_NODES_TOTAL = Gauge(
+    "ariadne_cluster_nodes_total",
+    "Cluster nodes total",
+)
+CLUSTER_STATE_NODES_READY = Gauge(
+    "ariadne_cluster_nodes_ready",
+    "Cluster nodes Ready",
+)
+CLUSTER_STATE_PODS_RUNNING = Gauge(
+    "ariadne_cluster_pods_running",
+    "Cluster pods Running",
+)
+CLUSTER_STATE_KUSTOMIZATIONS_NOT_READY = Gauge(
+    "ariadne_cluster_kustomizations_not_ready",
+    "Flux kustomizations not Ready",
+)
+
 
 def record_task_run(task: str, status: str, duration_sec: float | None) -> None:
     TASK_RUNS_TOTAL.labels(task=task, status=status).inc()
@@ -76,3 +99,21 @@ def record_schedule_state(
 def set_access_request_counts(counts: dict[str, int]) -> None:
     for status, count in counts.items():
         ACCESS_REQUESTS.labels(status=status).set(count)
+
+
+def set_cluster_state_metrics(
+    collected_at: datetime,
+    nodes_total: int | None,
+    nodes_ready: int | None,
+    pods_running: float | None,
+    kustomizations_not_ready: int | None,
+) -> None:
+    CLUSTER_STATE_LAST_TS.set(collected_at.timestamp())
+    if nodes_total is not None:
+        CLUSTER_STATE_NODES_TOTAL.set(nodes_total)
+    if nodes_ready is not None:
+        CLUSTER_STATE_NODES_READY.set(nodes_ready)
+    if pods_running is not None:
+        CLUSTER_STATE_PODS_RUNNING.set(pods_running)
+    if kustomizations_not_ready is not None:
+        CLUSTER_STATE_KUSTOMIZATIONS_NOT_READY.set(kustomizations_not_ready)

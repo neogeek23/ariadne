@@ -31,6 +31,17 @@ ARIADNE_TABLES_SQL = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS ariadne_cluster_state (
+      id BIGSERIAL PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      snapshot JSONB NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ariadne_cluster_state_created_idx
+      ON ariadne_cluster_state (created_at DESC)
+    """,
+    """
     CREATE TABLE IF NOT EXISTS ariadne_events (
       id BIGSERIAL PRIMARY KEY,
       event_type TEXT NOT NULL,

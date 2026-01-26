@@ -16,6 +16,7 @@ from .db.storage import Storage, TaskRunRecord
 from .manager.provisioning import ProvisioningManager
 from .metrics.metrics import record_task_run
 from .scheduler.cron import CronScheduler
+from .services.cluster_state import run_cluster_state
 from .services.comms import comms
 from .services.firefly import firefly
 from .services.keycloak_admin import keycloak_admin
@@ -338,6 +339,11 @@ def _startup() -> None:
         settings.comms_seed_room_cron,
         lambda: comms.run_seed_room(wait=True),
     )
+    scheduler.add_task(
+        "schedule.cluster_state",
+        settings.cluster_state_cron,
+        lambda: run_cluster_state(storage),
+    )
     scheduler.start()
     logger.info(
         "ariadne started",
@@ -362,6 +368,7 @@ def _startup() -> None:
             "comms_reset_room_cron": settings.comms_reset_room_cron,
             "comms_seed_room_cron": settings.comms_seed_room_cron,
             "keycloak_profile_cron": settings.keycloak_profile_cron,
+            "cluster_state_cron": settings.cluster_state_cron,
         },
     )
 
@@ -484,6 +491,23 @@ def list_audit_task_runs(
             }
         )
     return JSONResponse({"task_runs": output})
+
+
+@app.get("/api/admin/cluster/state")
+def get_cluster_state(ctx: AuthContext = Depends(_require_auth)) -> JSONResponse:
+    _require_admin(ctx)
+    snapshot = storage.latest_cluster_state()
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="cluster state unavailable")
+    return JSONResponse(snapshot)
+
+
+@app.get("/api/internal/cluster/state")
+def get_cluster_state_internal() -> JSONResponse:
+    snapshot = storage.latest_cluster_state()
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="cluster state unavailable")
+    return JSONResponse(snapshot)
 
 
 @app.post("/api/admin/access/requests/{username}/approve")

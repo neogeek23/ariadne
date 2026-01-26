@@ -186,6 +186,8 @@ class Settings:
     provision_retry_cooldown_sec: float
     schedule_tick_sec: float
     k8s_api_timeout_sec: float
+    vm_url: str
+    cluster_state_vm_timeout_sec: float
 
     mailu_sync_cron: str
     nextcloud_sync_cron: str
@@ -206,6 +208,8 @@ class Settings:
     comms_reset_room_cron: str
     comms_seed_room_cron: str
     keycloak_profile_cron: str
+    cluster_state_cron: str
+    cluster_state_keep: int
 
     opensearch_url: str
     opensearch_limit_bytes: int
@@ -456,6 +460,18 @@ class Settings:
         }
 
     @classmethod
+    def _cluster_state_config(cls) -> dict[str, Any]:
+        return {
+            "vm_url": _env(
+                "ARIADNE_VM_URL",
+                "http://victoria-metrics-single-server.monitoring.svc.cluster.local:8428",
+            ).rstrip("/"),
+            "cluster_state_vm_timeout_sec": _env_float("ARIADNE_CLUSTER_STATE_VM_TIMEOUT_SEC", 5.0),
+            "cluster_state_cron": _env("ARIADNE_SCHEDULE_CLUSTER_STATE", "*/15 * * * *"),
+            "cluster_state_keep": _env_int("ARIADNE_CLUSTER_STATE_KEEP", 168),
+        }
+
+    @classmethod
     def _opensearch_config(cls) -> dict[str, Any]:
         return {
             "opensearch_url": _env(
@@ -481,6 +497,7 @@ class Settings:
         image_cfg = cls._image_sweeper_config()
         vaultwarden_cfg = cls._vaultwarden_config()
         schedule_cfg = cls._schedule_config()
+        cluster_cfg = cls._cluster_state_config()
         opensearch_cfg = cls._opensearch_config()
 
         portal_db = _env("PORTAL_DATABASE_URL", "")
@@ -518,6 +535,7 @@ class Settings:
             **image_cfg,
             **vaultwarden_cfg,
             **schedule_cfg,
+            **cluster_cfg,
             **opensearch_cfg,
         )
 

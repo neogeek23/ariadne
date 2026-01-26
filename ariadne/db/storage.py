@@ -262,6 +262,52 @@ class Storage:
             ),
         )
 
+    def record_cluster_state(self, snapshot: dict[str, Any]) -> None:
+        payload = json.dumps(snapshot, ensure_ascii=True)
+        self._db.execute(
+            """
+            INSERT INTO ariadne_cluster_state (snapshot, created_at)
+            VALUES (%s, NOW())
+            """,
+            (payload,),
+        )
+
+    def prune_cluster_state(self, keep: int) -> None:
+        if keep <= 0:
+            return
+        self._db.execute(
+            """
+            DELETE FROM ariadne_cluster_state
+            WHERE id IN (
+              SELECT id FROM ariadne_cluster_state
+              ORDER BY created_at DESC
+              OFFSET %s
+            )
+            """,
+            (keep,),
+        )
+
+    def latest_cluster_state(self) -> dict[str, Any] | None:
+        row = self._db.fetchone(
+            """
+            SELECT snapshot, created_at
+            FROM ariadne_cluster_state
+            ORDER BY created_at DESC
+            LIMIT 1
+            """
+        )
+        if not row:
+            return None
+        snapshot = row.get("snapshot")
+        if isinstance(snapshot, dict):
+            return snapshot
+        if isinstance(snapshot, str):
+            try:
+                return json.loads(snapshot)
+            except json.JSONDecodeError:
+                return None
+        return None
+
     def record_event(self, event_type: str, detail: dict[str, Any] | str | None) -> None:
         payload = detail
         if isinstance(detail, dict):
