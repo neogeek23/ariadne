@@ -512,8 +512,8 @@ class VaultService:
             client,
             {
                 "role": "vault-admin",
-                "namespace": "vault",
-                "service_accounts": "vault-admin",
+                "namespace": "vault,maintenance",
+                "service_accounts": "vault-admin,ariadne",
             },
         )
 
