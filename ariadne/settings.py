@@ -152,6 +152,7 @@ class Settings:
     comms_synapse_db_name: str
     comms_synapse_db_user: str
     comms_synapse_db_password: str
+    comms_synapse_admin_token: str
     comms_timeout_sec: float
     comms_guest_stale_days: int
 
@@ -403,6 +404,7 @@ class Settings:
             "comms_synapse_db_name": _env("COMMS_SYNAPSE_DB_NAME", "synapse"),
             "comms_synapse_db_user": _env("COMMS_SYNAPSE_DB_USER", "synapse"),
             "comms_synapse_db_password": _env("COMMS_SYNAPSE_DB_PASSWORD", ""),
+            "comms_synapse_admin_token": _env("COMMS_SYNAPSE_ADMIN_TOKEN", ""),
             "comms_timeout_sec": _env_float("COMMS_TIMEOUT_SEC", 30.0),
             "comms_guest_stale_days": _env_int("COMMS_GUEST_STALE_DAYS", 14),
         }

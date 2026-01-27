@@ -166,7 +166,7 @@ _K8S_ROLES: list[dict[str, str]] = [
         "namespace": "maintenance",
         "service_accounts": "ariadne,maintenance-vault-sync",
         "read_paths": "maintenance/ariadne-db portal/bstein-dev-home-keycloak-admin mailu/mailu-db-secret "
-        "mailu/mailu-initial-account-secret shared/harbor-pull",
+        "mailu/mailu-initial-account-secret comms/synapse-admin shared/harbor-pull",
         "write_paths": "",
     },
     {
@@ -225,8 +225,8 @@ _K8S_ROLES: list[dict[str, str]] = [
         "service_accounts": "comms-secrets-ensure,mas-db-ensure,mas-admin-client-secret-writer,othrys-synapse-signingkey-job",
         "read_paths": "",
         "write_paths": "comms/turn-shared-secret comms/livekit-api comms/synapse-redis comms/synapse-macaroon "
-        "comms/atlasbot-credentials-runtime comms/synapse-db comms/mas-db comms/mas-admin-client-runtime "
-        "comms/mas-secrets-runtime comms/othrys-synapse-signingkey",
+        "comms/atlasbot-credentials-runtime comms/synapse-db comms/synapse-admin comms/synapse-registration "
+        "comms/mas-db comms/mas-admin-client-runtime comms/mas-secrets-runtime comms/othrys-synapse-signingkey",
     },
 ]
 
