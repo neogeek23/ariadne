@@ -23,13 +23,34 @@ def test_collect_cluster_state(monkeypatch) -> None:
             return {
                 "items": [
                     {
-                        "metadata": {"name": "node-a"},
-                        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+                        "metadata": {"name": "node-a", "labels": {"kubernetes.io/arch": "arm64"}},
+                        "status": {
+                            "conditions": [{"type": "Ready", "status": "True"}],
+                            "nodeInfo": {"architecture": "arm64"},
+                            "addresses": [{"type": "InternalIP", "address": "10.0.0.1"}],
+                        },
                     },
                     {
-                        "metadata": {"name": "node-b"},
-                        "status": {"conditions": [{"type": "Ready", "status": "False"}]},
+                        "metadata": {"name": "node-b", "labels": {"kubernetes.io/arch": "amd64"}},
+                        "status": {
+                            "conditions": [{"type": "Ready", "status": "False"}],
+                            "nodeInfo": {"architecture": "amd64"},
+                        },
                     },
+                ]
+            }
+        if path.startswith("/api/v1/pods"):
+            return {
+                "items": [
+                    {
+                        "metadata": {
+                            "name": "jellyfin-0",
+                            "namespace": "media",
+                            "labels": {"app": "jellyfin"},
+                        },
+                        "spec": {"nodeName": "node-a"},
+                        "status": {"phase": "Running"},
+                    }
                 ]
             }
         return {
@@ -55,6 +76,8 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["nodes"]["total"] == 2
     assert snapshot["nodes"]["ready"] == 1
     assert snapshot["flux"]["not_ready"] == 1
+    assert snapshot["nodes_detail"]
+    assert snapshot["workloads"]
     assert summary.nodes_total == 2
     assert summary.nodes_ready == 1
     assert summary.pods_running == 5.0
