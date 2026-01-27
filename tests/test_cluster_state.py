@@ -76,6 +76,8 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["nodes"]["total"] == 2
     assert snapshot["nodes"]["ready"] == 1
     assert snapshot["flux"]["not_ready"] == 1
+    assert snapshot["nodes_summary"]["total"] == 2
+    assert snapshot["nodes_summary"]["ready"] == 1
     assert snapshot["nodes_detail"]
     assert snapshot["workloads"]
     assert summary.nodes_total == 2
