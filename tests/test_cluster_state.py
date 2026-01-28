@@ -80,6 +80,8 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["nodes_summary"]["ready"] == 1
     assert snapshot["nodes_detail"]
     assert snapshot["workloads"]
+    assert snapshot["namespace_pods"]
+    assert snapshot["namespace_pods"][0]["namespace"] == "media"
     assert summary.nodes_total == 2
     assert summary.nodes_ready == 1
     assert summary.pods_running == 5.0
