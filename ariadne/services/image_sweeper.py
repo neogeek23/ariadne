@@ -194,7 +194,15 @@ class ImageSweeperService:
             extra={"event": "image_sweeper_trigger", "job": name},
         )
         if wait:
-            return self._wait_for_completion(name, settings.image_sweeper_wait_timeout_sec)
+            result = self._wait_for_completion(name, settings.image_sweeper_wait_timeout_sec)
+            status = result.get("status")
+            if status != "ok":
+                logger.error(
+                    "image sweeper job incomplete",
+                    extra={"event": "image_sweeper_incomplete", "job": name, "status": status},
+                )
+                raise RuntimeError(f"image sweeper job {name} {status}")
+            return result
         return {"job": name, "status": "queued"}
 
 
