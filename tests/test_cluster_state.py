@@ -78,12 +78,14 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["flux"]["not_ready"] == 1
     assert snapshot["nodes_summary"]["total"] == 2
     assert snapshot["nodes_summary"]["ready"] == 1
+    assert "pressure_nodes" in snapshot["nodes_summary"]
     assert snapshot["nodes_detail"]
     assert snapshot["workloads"]
     assert snapshot["namespace_pods"]
     assert snapshot["namespace_pods"][0]["namespace"] == "media"
     assert snapshot["namespace_nodes"]
     assert snapshot["node_pods"]
+    assert "pod_issues" in snapshot
     assert "node_usage_stats" in snapshot["metrics"]
     assert snapshot["metrics"]["namespace_cpu_top"] == []
     assert snapshot["metrics"]["namespace_mem_top"] == []
