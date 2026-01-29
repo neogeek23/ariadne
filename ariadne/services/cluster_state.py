@@ -1122,6 +1122,16 @@ def _summarize_metrics(errors: list[str]) -> dict[str, Any]:
                 "topk(5, sum by (namespace) (container_memory_working_set_bytes{namespace!=\"\"}))"
             )
         )
+        metrics["namespace_cpu_requests_top"] = _filter_namespace_vector(
+            _vm_vector(
+                "topk(5, sum by (namespace) (kube_pod_container_resource_requests_cpu_cores))"
+            )
+        )
+        metrics["namespace_mem_requests_top"] = _filter_namespace_vector(
+            _vm_vector(
+                "topk(5, sum by (namespace) (kube_pod_container_resource_requests_memory_bytes))"
+            )
+        )
     except Exception as exc:
         errors.append(f"namespace_usage: {exc}")
     metrics["pvc_usage_top"] = _pvc_usage(errors)
@@ -1137,6 +1147,8 @@ def _summarize_metrics(errors: list[str]) -> dict[str, Any]:
         "job_failures_24h": "count",
         "namespace_cpu": "cores",
         "namespace_mem": "bytes",
+        "namespace_cpu_requests": "cores",
+        "namespace_mem_requests": "bytes",
         "pvc_used_percent": "percent",
         "capacity_cpu": "cores",
         "allocatable_cpu": "cores",
