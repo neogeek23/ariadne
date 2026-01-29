@@ -124,6 +124,8 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert "node_usage_stats" in snapshot["metrics"]
     assert snapshot["metrics"]["namespace_cpu_top"] == []
     assert snapshot["metrics"]["namespace_mem_top"] == []
+    assert snapshot["metrics"]["pod_cpu_top"] == []
+    assert snapshot["metrics"]["pod_mem_top"] == []
     assert snapshot["metrics"]["pvc_usage_top"] == []
     assert summary.nodes_total == 2
     assert summary.nodes_ready == 1
