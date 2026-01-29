@@ -147,6 +147,7 @@ def _node_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
     details: list[dict[str, Any]] = []
     for node in _items(payload):
         metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+        spec = node.get("spec") if isinstance(node.get("spec"), dict) else {}
         status = node.get("status") if isinstance(node.get("status"), dict) else {}
         node_info = status.get("nodeInfo") if isinstance(status.get("nodeInfo"), dict) else {}
         labels = metadata.get("labels") if isinstance(metadata.get("labels"), dict) else {}
@@ -156,6 +157,7 @@ def _node_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
         roles = _node_roles(labels)
         conditions = _node_pressure_conditions(status.get("conditions"))
         created_at = metadata.get("creationTimestamp") if isinstance(metadata.get("creationTimestamp"), str) else ""
+        taints = _node_taints(spec.get("taints"))
         details.append(
             {
                 "name": name,
@@ -172,6 +174,8 @@ def _node_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "addresses": _node_addresses(status),
                 "created_at": created_at,
                 "age_hours": _age_hours(created_at),
+                "taints": taints,
+                "unschedulable": bool(spec.get("unschedulable")),
                 "capacity": _node_capacity(status.get("capacity")),
                 "allocatable": _node_capacity(status.get("allocatable")),
                 "pressure": conditions,
@@ -189,6 +193,27 @@ def _age_hours(timestamp: str) -> float | None:
     except ValueError:
         return None
     return round((datetime.now(timezone.utc) - parsed).total_seconds() / 3600, 1)
+
+
+def _node_taints(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    taints: list[dict[str, str]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("key")
+        effect = entry.get("effect")
+        value = entry.get("value")
+        if isinstance(key, str) and isinstance(effect, str):
+            taints.append(
+                {
+                    "key": key,
+                    "value": value if isinstance(value, str) else "",
+                    "effect": effect,
+                }
+            )
+    return taints
 
 
 def _summarize_inventory(details: list[dict[str, Any]]) -> dict[str, Any]:
