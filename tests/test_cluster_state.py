@@ -31,7 +31,11 @@ def test_collect_cluster_state(monkeypatch) -> None:
                         },
                     },
                     {
-                        "metadata": {"name": "node-b", "labels": {"kubernetes.io/arch": "amd64"}},
+                        "metadata": {
+                            "name": "node-b",
+                            "labels": {"kubernetes.io/arch": "amd64"},
+                            "creationTimestamp": "2026-01-01T00:00:00Z",
+                        },
                         "status": {
                             "conditions": [{"type": "Ready", "status": "False"}],
                             "nodeInfo": {"architecture": "amd64"},
@@ -111,6 +115,7 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["nodes_summary"]["ready"] == 1
     assert "pressure_nodes" in snapshot["nodes_summary"]
     assert snapshot["nodes_detail"]
+    assert snapshot["nodes_detail"][1]["age_hours"] is not None
     assert snapshot["workloads"]
     assert snapshot["namespace_pods"]
     assert snapshot["namespace_pods"][0]["namespace"] == "media"

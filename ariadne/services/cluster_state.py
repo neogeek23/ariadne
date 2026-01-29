@@ -155,6 +155,7 @@ def _node_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         roles = _node_roles(labels)
         conditions = _node_pressure_conditions(status.get("conditions"))
+        created_at = metadata.get("creationTimestamp") if isinstance(metadata.get("creationTimestamp"), str) else ""
         details.append(
             {
                 "name": name,
@@ -169,6 +170,8 @@ def _node_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "kubelet": node_info.get("kubeletVersion") or "",
                 "container_runtime": node_info.get("containerRuntimeVersion") or "",
                 "addresses": _node_addresses(status),
+                "created_at": created_at,
+                "age_hours": _age_hours(created_at),
                 "capacity": _node_capacity(status.get("capacity")),
                 "allocatable": _node_capacity(status.get("allocatable")),
                 "pressure": conditions,
@@ -176,6 +179,16 @@ def _node_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
         )
     details.sort(key=lambda item: item.get("name") or "")
     return details
+
+
+def _age_hours(timestamp: str) -> float | None:
+    if not timestamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return round((datetime.now(timezone.utc) - parsed).total_seconds() / 3600, 1)
 
 
 def _summarize_inventory(details: list[dict[str, Any]]) -> dict[str, Any]:
