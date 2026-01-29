@@ -55,6 +55,35 @@ def test_collect_cluster_state(monkeypatch) -> None:
             }
         if path.startswith("/api/v1/events"):
             return {"items": []}
+        if path.startswith("/apis/apps/v1/deployments"):
+            return {
+                "items": [
+                    {
+                        "metadata": {"name": "api", "namespace": "apps"},
+                        "spec": {"replicas": 2},
+                        "status": {"readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1},
+                    }
+                ]
+            }
+        if path.startswith("/apis/apps/v1/statefulsets"):
+            return {
+                "items": [
+                    {
+                        "metadata": {"name": "db", "namespace": "apps"},
+                        "spec": {"replicas": 1},
+                        "status": {"readyReplicas": 1, "currentReplicas": 1, "updatedReplicas": 1},
+                    }
+                ]
+            }
+        if path.startswith("/apis/apps/v1/daemonsets"):
+            return {
+                "items": [
+                    {
+                        "metadata": {"name": "agent", "namespace": "apps"},
+                        "status": {"desiredNumberScheduled": 3, "numberReady": 3, "updatedNumberScheduled": 3},
+                    }
+                ]
+            }
         return {
             "items": [
                 {
@@ -88,6 +117,9 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["namespace_nodes"]
     assert snapshot["node_pods"]
     assert "pod_issues" in snapshot
+    assert "workloads_health" in snapshot
+    assert snapshot["workloads_health"]["deployments"]["total"] == 1
+    assert snapshot["workloads_health"]["deployments"]["not_ready"] == 1
     assert snapshot["events"]["warnings_total"] == 0
     assert "node_usage_stats" in snapshot["metrics"]
     assert snapshot["metrics"]["namespace_cpu_top"] == []
