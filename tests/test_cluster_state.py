@@ -143,6 +143,14 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["metrics"]["pod_mem_top"] == []
     assert snapshot["metrics"]["job_failures_24h"] == []
     assert snapshot["metrics"]["pvc_usage_top"] == []
+    assert snapshot["summary"]["counts"]["nodes_total"] == 5.0
+    assert snapshot["summary"]["counts"]["nodes_ready"] == 5.0
+    assert snapshot["summary"]["counts"]["pods_running"] == 5.0
+    assert snapshot["summary"]["top"]["namespace_pods"][0]["namespace"] == "media"
+    assert snapshot["summary"]["health_bullets"]
+    assert snapshot["summary"]["unknowns"] == []
+    assert snapshot["context"]["nodes"]
+    assert snapshot["context"]["namespaces"]
     assert summary.nodes_total == 2
     assert summary.nodes_ready == 1
     assert summary.pods_running == 5.0
