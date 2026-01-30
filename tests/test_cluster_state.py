@@ -147,10 +147,15 @@ def test_collect_cluster_state(monkeypatch) -> None:
     assert snapshot["summary"]["counts"]["nodes_ready"] == 5.0
     assert snapshot["summary"]["counts"]["pods_running"] == 5.0
     assert snapshot["summary"]["top"]["namespace_pods"][0]["namespace"] == "media"
+    assert snapshot["summary"]["baseline_window"]
+    assert "workload_not_ready" in snapshot["summary"]["top"]
+    assert "pod_restarts" in snapshot["summary"]["top"]
+    assert "attention_ranked" in snapshot["summary"]
     assert snapshot["summary"]["health_bullets"]
     assert snapshot["summary"]["unknowns"] == []
     assert snapshot["context"]["nodes"]
     assert snapshot["context"]["namespaces"]
+    assert "baseline" in snapshot["context"]["nodes"][0]
     assert summary.nodes_total == 2
     assert summary.nodes_ready == 1
     assert summary.pods_running == 5.0
