@@ -189,6 +189,7 @@ class Settings:
     k8s_api_timeout_sec: float
     vm_url: str
     cluster_state_vm_timeout_sec: float
+    alertmanager_url: str
 
     mailu_sync_cron: str
     nextcloud_sync_cron: str
@@ -469,6 +470,7 @@ class Settings:
                 "http://victoria-metrics-single-server.monitoring.svc.cluster.local:8428",
             ).rstrip("/"),
             "cluster_state_vm_timeout_sec": _env_float("ARIADNE_CLUSTER_STATE_VM_TIMEOUT_SEC", 5.0),
+            "alertmanager_url": _env("ARIADNE_ALERTMANAGER_URL", "").rstrip("/"),
             "cluster_state_cron": _env("ARIADNE_SCHEDULE_CLUSTER_STATE", "*/15 * * * *"),
             "cluster_state_keep": _env_int("ARIADNE_CLUSTER_STATE_KEEP", 168),
         }
