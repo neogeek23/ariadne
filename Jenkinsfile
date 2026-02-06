@@ -61,7 +61,8 @@ spec:
     - name: docker-config-writable
       emptyDir: {}
     - name: dind-storage
-      emptyDir: {}
+      persistentVolumeClaim:
+        claimName: jenkins-dind-cache
     - name: harbor-config
       secret:
         secretName: harbor-bstein-robot
