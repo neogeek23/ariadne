@@ -49,7 +49,7 @@ spec:
         - name: harbor-config
           mountPath: /docker-config
     - name: tester
-      image: registry.bstein.dev/bstein/ariadne-ci:py312
+      image: python:3.12-slim
       command: ["cat"]
       tty: true
       volumeMounts:
