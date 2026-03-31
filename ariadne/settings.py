@@ -213,8 +213,9 @@ class Settings:
     keycloak_profile_cron: str
     cluster_state_cron: str
     cluster_state_keep: int
-    metis_sentinel_dir: str
-    metis_sentinel_stale_after_sec: float
+    metis_base_url: str
+    metis_watch_url: str
+    metis_timeout_sec: float
     metis_sentinel_watch_cron: str
 
     opensearch_url: str
@@ -482,8 +483,9 @@ class Settings:
     @classmethod
     def _metis_config(cls) -> dict[str, Any]:
         return {
-            "metis_sentinel_dir": _env("METIS_SENTINEL_DIR", ""),
-            "metis_sentinel_stale_after_sec": _env_float("METIS_SENTINEL_STALE_AFTER_SEC", 3600.0),
+            "metis_base_url": _env("METIS_BASE_URL", "http://metis.maintenance.svc.cluster.local").rstrip("/"),
+            "metis_watch_url": _env("METIS_WATCH_URL", "").rstrip("/"),
+            "metis_timeout_sec": _env_float("METIS_TIMEOUT_SEC", 10.0),
             "metis_sentinel_watch_cron": _env("ARIADNE_SCHEDULE_METIS_SENTINEL_WATCH", "*/15 * * * *"),
         }
 
