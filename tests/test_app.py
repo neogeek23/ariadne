@@ -2,12 +2,9 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import datetime, timezone
-import os
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-
-os.environ.setdefault("PORTAL_DATABASE_URL", "postgresql://user:pass@localhost/db")
 
 from ariadne.auth.keycloak import AuthContext
 import ariadne.app as app_module
@@ -45,6 +42,26 @@ def test_startup_and_shutdown(monkeypatch) -> None:
 
     app_module._startup()
     app_module._shutdown()
+
+
+def test_startup_registers_metis_watch(monkeypatch) -> None:
+    tasks = []
+
+    monkeypatch.setattr(app_module.provisioning, "start", lambda: None)
+    monkeypatch.setattr(app_module.scheduler, "start", lambda: None)
+    monkeypatch.setattr(app_module.scheduler, "stop", lambda: None)
+    monkeypatch.setattr(app_module.provisioning, "stop", lambda: None)
+    monkeypatch.setattr(app_module.portal_db, "close", lambda: None)
+    monkeypatch.setattr(app_module.ariadne_db, "close", lambda: None)
+    monkeypatch.setattr(
+        app_module.scheduler,
+        "add_task",
+        lambda name, cron_expr, runner: tasks.append((name, cron_expr)),
+    )
+
+    app_module._startup()
+
+    assert any(name == "schedule.metis_sentinel_watch" for name, _cron in tasks)
 
 
 def test_record_event_handles_exception(monkeypatch) -> None:

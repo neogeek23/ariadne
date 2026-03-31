@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+from typing import Any
 
 
 def _env(name: str, default: str = "") -> str:
@@ -212,6 +213,9 @@ class Settings:
     keycloak_profile_cron: str
     cluster_state_cron: str
     cluster_state_keep: int
+    metis_sentinel_dir: str
+    metis_sentinel_stale_after_sec: float
+    metis_sentinel_watch_cron: str
 
     opensearch_url: str
     opensearch_limit_bytes: int
@@ -476,6 +480,14 @@ class Settings:
         }
 
     @classmethod
+    def _metis_config(cls) -> dict[str, Any]:
+        return {
+            "metis_sentinel_dir": _env("METIS_SENTINEL_DIR", ""),
+            "metis_sentinel_stale_after_sec": _env_float("METIS_SENTINEL_STALE_AFTER_SEC", 3600.0),
+            "metis_sentinel_watch_cron": _env("ARIADNE_SCHEDULE_METIS_SENTINEL_WATCH", "*/15 * * * *"),
+        }
+
+    @classmethod
     def _opensearch_config(cls) -> dict[str, Any]:
         return {
             "opensearch_url": _env(
@@ -502,6 +514,7 @@ class Settings:
         vaultwarden_cfg = cls._vaultwarden_config()
         schedule_cfg = cls._schedule_config()
         cluster_cfg = cls._cluster_state_config()
+        metis_cfg = cls._metis_config()
         opensearch_cfg = cls._opensearch_config()
 
         portal_db = _env("PORTAL_DATABASE_URL", "")
@@ -540,6 +553,7 @@ class Settings:
             **vaultwarden_cfg,
             **schedule_cfg,
             **cluster_cfg,
+            **metis_cfg,
             **opensearch_cfg,
         )
 
