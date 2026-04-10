@@ -61,8 +61,7 @@ spec:
     - name: docker-config-writable
       emptyDir: {}
     - name: dind-storage
-      persistentVolumeClaim:
-        claimName: jenkins-dind-cache
+      emptyDir: {}
     - name: harbor-config
       secret:
         secretName: harbor-robot-pipeline
@@ -80,9 +79,6 @@ spec:
     COVERAGE_MIN = '99'
     COVERAGE_JSON = 'build/coverage.json'
     JUNIT_XML = 'build/junit.xml'
-    METRICS_PREFIX = 'ariadne_ci'
-    VM_IMPORT_URL = 'http://victoria-metrics-single-server.monitoring.svc.cluster.local:8428/api/v1/import/prometheus'
-    REPO_NAME = 'ariadne'
     SUITE_NAME = 'ariadne'
     PUSHGATEWAY_URL = 'http://platform-quality-gateway.monitoring.svc.cluster.local:9091'
   }
@@ -165,13 +161,23 @@ python -c "import json; payload=json.load(open('build/coverage.json', encoding='
         container('builder') {
           sh '''
             set -euo pipefail
+            ready=0
             for i in $(seq 1 10); do
               if docker info >/dev/null 2>&1; then
+                ready=1
                 break
               fi
               sleep 2
             done
-            docker buildx use default || docker buildx create --name default --driver docker --use
+            if [ "${ready}" -ne 1 ]; then
+              echo "docker daemon did not become ready on ${DOCKER_HOST}" >&2
+              docker version || true
+              exit 1
+            fi
+            BUILDER_NAME="ariadne-${BUILD_NUMBER}"
+            docker buildx rm "${BUILDER_NAME}" >/dev/null 2>&1 || true
+            docker buildx create --name "${BUILDER_NAME}" --driver docker-container --bootstrap --use
+            docker buildx inspect "${BUILDER_NAME}" --bootstrap
           '''
         }
       }
