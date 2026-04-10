@@ -24,6 +24,14 @@ def _build_db(dsn: str, application_name: str) -> Database:
 
 
 def main() -> None:
+    """Run Ariadne and portal schema migrations when enabled in settings.
+
+    Inputs: process-wide application settings for database URLs and migration
+    toggles.
+    Outputs: applied migrations and closed pools so CLI and container startup
+    paths can bootstrap storage safely.
+    """
+
     if not settings.ariadne_run_migrations:
         return
 

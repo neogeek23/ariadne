@@ -244,7 +244,7 @@ def test_find_user_by_email_skips_non_dict(monkeypatch) -> None:
     assert client.find_user_by_email("alice@example.com") is None
 
 
-def test_get_user_invalid_payload(monkeypatch) -> None:
+def test_get_user_invalid_payload_duplicate(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
         keycloak_admin_url="http://kc",
         keycloak_admin_realm="atlas",
@@ -299,7 +299,7 @@ def test_update_user_safe_handles_bad_attrs(monkeypatch) -> None:
     assert captured["payload"]["attributes"] == {"new": ["item"]}
 
 
-def test_set_user_attribute_user_id_missing(monkeypatch) -> None:
+def test_set_user_attribute_user_id_missing_duplicate(monkeypatch) -> None:
     client = KeycloakAdminClient()
 
     def fake_find_user(username: str) -> dict[str, Any]:

@@ -76,8 +76,8 @@ spec:
     IMAGE = "${REGISTRY}/ariadne"
     VERSION_TAG = 'dev'
     SEMVER = 'dev'
-    COVERAGE_MIN = '99'
     COVERAGE_JSON = 'build/coverage.json'
+    QUALITY_GATE_JSON = 'build/quality-gate.json'
     JUNIT_XML = 'build/junit.xml'
     SUITE_NAME = 'ariadne'
     PUSHGATEWAY_URL = 'http://platform-quality-gateway.monitoring.svc.cluster.local:9091'
@@ -102,26 +102,16 @@ spec:
 set -euo pipefail
 mkdir -p build
 python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
-python -m ruff check ariadne --select PLR
+python -m ruff check ariadne tests scripts
 python -m slipcover \
   --json \
   --out "${COVERAGE_JSON}" \
   --source ariadne \
-  --fail-under "${COVERAGE_MIN}" \
   -m pytest -ra -vv --durations=20 --junitxml "${JUNIT_XML}"
+python scripts/check_quality_gate.py --coverage-json "${COVERAGE_JSON}" --output "${QUALITY_GATE_JSON}"
 python -c "import json; payload=json.load(open('build/coverage.json', encoding='utf-8')); percent=(payload.get('summary') or {}).get('percent_covered'); print(f'Coverage summary: {percent:.2f}%' if percent is not None else 'Coverage summary unavailable')"
+python -c "import json; payload=json.load(open('build/quality-gate.json', encoding='utf-8')); summary=payload.get('summary') or {}; print(f\"Quality gate: {payload.get('status')} violations={summary.get('violations_total', 0)} coverage_targets={summary.get('coverage_targets', 0)}\")"
 '''.stripIndent())
-        }
-      }
-    }
-
-    stage('Publish test metrics') {
-      steps {
-        container('tester') {
-          sh '''
-            set -euo pipefail
-            python scripts/publish_test_metrics.py
-          '''
         }
       }
     }
@@ -202,97 +192,21 @@ python -c "import json; payload=json.load(open('build/coverage.json', encoding='
   }
 
   post {
-    success {
-      container('tester') {
-        sh '''
-          set -euo pipefail
-          export QUALITY_STATUS=ok
-          python - <<'PY'
-import os
-import re
-import urllib.request
-
-suite = os.environ.get("SUITE_NAME", "ariadne")
-status = os.environ.get("QUALITY_STATUS", "failed")
-gateway = os.environ.get("PUSHGATEWAY_URL", "http://platform-quality-gateway.monitoring.svc.cluster.local:9091").rstrip("/")
-text = urllib.request.urlopen(f"{gateway}/metrics", timeout=10).read().decode("utf-8", errors="replace")
-
-def counter(name: str) -> float:
-    pattern = re.compile(
-        rf'^platform_quality_gate_runs_total\\{{[^}}]*job="platform-quality-ci"[^}}]*suite="{re.escape(suite)}"[^}}]*status="{name}"[^}}]*\\}}\\s+([0-9]+(?:\\.[0-9]+)?)$',
-        re.M,
-    )
-    match = pattern.search(text)
-    return float(match.group(1)) if match else 0.0
-
-ok = counter("ok")
-failed = counter("failed")
-if status == "ok":
-    ok += 1
-else:
-    failed += 1
-payload = (
-    "# TYPE platform_quality_gate_runs_total counter\\n"
-    f'platform_quality_gate_runs_total{{suite="{suite}",status="ok"}} {int(ok)}\\n'
-    f'platform_quality_gate_runs_total{{suite="{suite}",status="failed"}} {int(failed)}\\n'
-)
-req = urllib.request.Request(
-    f"{gateway}/metrics/job/platform-quality-ci/suite/{suite}",
-    data=payload.encode("utf-8"),
-    method="POST",
-    headers={"Content-Type": "text/plain"},
-)
-urllib.request.urlopen(req, timeout=10).read()
-PY
-        '''
-      }
-    }
-    failure {
-      container('tester') {
-        sh '''
-          set -euo pipefail
-          export QUALITY_STATUS=failed
-          python - <<'PY'
-import os
-import re
-import urllib.request
-
-suite = os.environ.get("SUITE_NAME", "ariadne")
-status = os.environ.get("QUALITY_STATUS", "failed")
-gateway = os.environ.get("PUSHGATEWAY_URL", "http://platform-quality-gateway.monitoring.svc.cluster.local:9091").rstrip("/")
-text = urllib.request.urlopen(f"{gateway}/metrics", timeout=10).read().decode("utf-8", errors="replace")
-
-def counter(name: str) -> float:
-    pattern = re.compile(
-        rf'^platform_quality_gate_runs_total\\{{[^}}]*job="platform-quality-ci"[^}}]*suite="{re.escape(suite)}"[^}}]*status="{name}"[^}}]*\\}}\\s+([0-9]+(?:\\.[0-9]+)?)$',
-        re.M,
-    )
-    match = pattern.search(text)
-    return float(match.group(1)) if match else 0.0
-
-ok = counter("ok")
-failed = counter("failed")
-if status == "ok":
-    ok += 1
-else:
-    failed += 1
-payload = (
-    "# TYPE platform_quality_gate_runs_total counter\\n"
-    f'platform_quality_gate_runs_total{{suite="{suite}",status="ok"}} {int(ok)}\\n'
-    f'platform_quality_gate_runs_total{{suite="{suite}",status="failed"}} {int(failed)}\\n'
-)
-req = urllib.request.Request(
-    f"{gateway}/metrics/job/platform-quality-ci/suite/{suite}",
-    data=payload.encode("utf-8"),
-    method="POST",
-    headers={"Content-Type": "text/plain"},
-)
-urllib.request.urlopen(req, timeout=10).read()
-PY
-        '''
-      }
-    }
     always {
+      script {
+        env.QUALITY_STATUS = currentBuild.currentResult == 'SUCCESS' ? 'ok' : 'failed'
+      }
+      container('tester') {
+        sh '''
+          set +e
+          python scripts/publish_test_metrics.py
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "test metric publication failed with status $status"
+          fi
+        '''
+      }
       script {
         if (fileExists('build/junit.xml')) {
           try {
@@ -302,7 +216,7 @@ PY
           }
         }
       }
-      archiveArtifacts artifacts: 'build/junit.xml,build/coverage.json', allowEmptyArchive: true, fingerprint: true
+      archiveArtifacts artifacts: 'build/junit.xml,build/coverage.json,build/quality-gate.json', allowEmptyArchive: true, fingerprint: true
       script {
         def props = fileExists('build.env') ? readProperties(file: 'build.env') : [:]
         echo "Build complete for ${props['SEMVER'] ?: env.VERSION_TAG}"

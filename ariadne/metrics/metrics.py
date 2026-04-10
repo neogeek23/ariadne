@@ -84,6 +84,14 @@ def record_schedule_state(
     next_run_ts: float | None,
     ok: bool | None,
 ) -> None:
+    """Record scheduler timing and status gauges for a task.
+
+    Inputs: the task name plus timestamps for the last run, last success, next
+    run, and an optional success flag.
+    Outputs: updated Prometheus gauges that make scheduler health visible in
+    dashboards and alerts.
+    """
+
     if last_run_ts:
         SCHEDULE_LAST_RUN_TS.labels(task=task).set(last_run_ts)
     if last_success_ts:
@@ -108,6 +116,13 @@ def set_cluster_state_metrics(
     pods_running: float | None,
     kustomizations_not_ready: int | None,
 ) -> None:
+    """Publish the latest cluster-state summary to Prometheus gauges.
+
+    Inputs: the collection timestamp and aggregate node, pod, and Flux counts.
+    Outputs: refreshed gauges so Grafana panels can render the current cluster
+    snapshot without parsing raw service logs.
+    """
+
     CLUSTER_STATE_LAST_TS.set(collected_at.timestamp())
     if nodes_total is not None:
         CLUSTER_STATE_NODES_TOTAL.set(nodes_total)

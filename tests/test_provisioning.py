@@ -595,7 +595,7 @@ def test_provisioning_sync_errors(monkeypatch) -> None:
     assert outcome.status == "accounts_building"
 
 
-def test_provisioning_run_loop_processes_candidates(monkeypatch) -> None:
+def test_provisioning_run_loop_processes_candidates_duplicate(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(provision_poll_interval_sec=0.0)
     monkeypatch.setattr(prov, "settings", dummy_settings)
     _patch_mailu_ready(monkeypatch, dummy_settings)
@@ -652,7 +652,7 @@ def test_provisioning_run_loop_waits_for_admin(monkeypatch) -> None:
     manager._run_loop()
 
 
-def test_provisioning_missing_verified_email(monkeypatch) -> None:
+def test_provisioning_missing_verified_email_duplicate(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(
         mailu_domain="bstein.dev",
         mailu_sync_url="",

@@ -56,6 +56,13 @@ def delete_json(path: str) -> dict[str, Any]:
 
 
 def get_secret_value(namespace: str, name: str, key: str) -> str:
+    """Read and decode a string value from a Kubernetes Secret.
+
+    Inputs: a namespace, secret name, and key inside the secret data map.
+    Outputs: the decoded UTF-8 value so callers can consume cluster-managed
+    credentials without duplicating base64 and validation logic.
+    """
+
     data = get_json(f"/api/v1/namespaces/{namespace}/secrets/{name}")
     blob = data.get("data") if isinstance(data.get("data"), dict) else {}
     raw = blob.get(key)

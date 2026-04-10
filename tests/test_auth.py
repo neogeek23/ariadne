@@ -20,11 +20,10 @@ def test_keycloak_verify_accepts_matching_audience(monkeypatch) -> None:
     kc = KeycloakOIDC("https://jwks", "https://issuer", "portal")
 
     monkeypatch.setattr(kc, "_get_jwks", lambda force=False: {"keys": [{"kid": "test"}]})
-    monkeypatch.setattr(jwt.algorithms.RSAAlgorithm, "from_jwk", lambda key: "dummy")
     monkeypatch.setattr(
-        jwt,
-        "decode",
-        lambda *args, **kwargs: {"azp": "portal", "preferred_username": "alice", "groups": ["/admin"]},
+        kc,
+        "_decode_claims",
+        lambda *_args, **_kwargs: {"azp": "portal", "preferred_username": "alice", "groups": ["/admin"]},
     )
 
     claims = kc.verify(token)
@@ -36,12 +35,7 @@ def test_keycloak_verify_rejects_wrong_audience(monkeypatch) -> None:
     kc = KeycloakOIDC("https://jwks", "https://issuer", "portal")
 
     monkeypatch.setattr(kc, "_get_jwks", lambda force=False: {"keys": [{"kid": "test"}]})
-    monkeypatch.setattr(jwt.algorithms.RSAAlgorithm, "from_jwk", lambda key: "dummy")
-    monkeypatch.setattr(
-        jwt,
-        "decode",
-        lambda *args, **kwargs: {"azp": "other", "aud": ["other"]},
-    )
+    monkeypatch.setattr(kc, "_decode_claims", lambda *_args, **_kwargs: {"azp": "other", "aud": ["other"]})
 
     with pytest.raises(ValueError):
         kc.verify(token)
@@ -73,11 +67,10 @@ def test_keycloak_verify_refreshes_jwks(monkeypatch) -> None:
         return {"keys": [{"kid": "test"}]}
 
     monkeypatch.setattr(kc, "_get_jwks", fake_get_jwks)
-    monkeypatch.setattr(jwt.algorithms.RSAAlgorithm, "from_jwk", lambda key: "dummy")
     monkeypatch.setattr(
-        jwt,
-        "decode",
-        lambda *args, **kwargs: {"azp": "other", "aud": "portal", "preferred_username": "alice"},
+        kc,
+        "_decode_claims",
+        lambda *_args, **_kwargs: {"azp": "other", "aud": "portal", "preferred_username": "alice"},
     )
 
     claims = kc.verify(token)
@@ -92,6 +85,30 @@ def test_keycloak_verify_kid_not_found(monkeypatch) -> None:
 
     with pytest.raises(ValueError):
         kc.verify(token)
+
+
+def test_keycloak_decode_claims_uses_expected_decoder_arguments(monkeypatch) -> None:
+    kc = KeycloakOIDC("https://jwks", "https://issuer", "portal")
+    captured = {}
+
+    monkeypatch.setattr(
+        jwt.algorithms,
+        "RSAAlgorithm",
+        type("DummyRSA", (), {"from_jwk": staticmethod(lambda key: "parsed-key")}),
+        raising=False,
+    )
+
+    def fake_decode(token, **kwargs):
+        captured["token"] = token
+        captured["kwargs"] = kwargs
+        return {"preferred_username": "alice"}
+
+    monkeypatch.setattr(jwt, "decode", fake_decode)
+
+    claims = kc._decode_claims("header.payload.sig", {"kid": "test"})
+    assert claims["preferred_username"] == "alice"
+    assert captured["kwargs"]["key"] == "parsed-key"
+    assert captured["kwargs"]["issuer"] == "https://issuer"
 
 
 def test_authenticator_normalizes_groups(monkeypatch) -> None:

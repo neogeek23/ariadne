@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import re
 import time
 from typing import Any
@@ -9,7 +8,7 @@ from typing import Any
 import httpx
 import psycopg
 
-from ..k8s.exec import ExecError, PodExecutor
+from ..k8s.exec import ExecError, ExecResult, PodExecutor
 from ..k8s.pods import PodSelectionError
 from ..settings import settings
 from ..utils.logging import get_logger

@@ -240,55 +240,68 @@ def test_comms_guest_name_randomizer(monkeypatch) -> None:
     )
     monkeypatch.setattr(comms_module, "settings", dummy_settings)
 
-    responses = {
-        ("POST", "http://mas/token"): DummyResponse({"access_token": "admintoken"}),
-        ("GET", "http://mas/api/admin/v1/users/by-username/othrys-seeder"): DummyResponse(
-            {"data": {"id": "seed"}}
+    responses = [
+        (("POST", "http://mas/token"), DummyResponse({"access_token": "admintoken"})),
+        (
+            ("GET", "http://mas/api/admin/v1/users/by-username/othrys-seeder"),
+            DummyResponse({"data": {"id": "seed"}}),
         ),
-        ("POST", "http://mas/api/admin/v1/personal-sessions"): DummyResponse(
-            {"data": {"id": "session-1", "attributes": {"access_token": "seedtoken"}}}
+        (
+            ("POST", "http://mas/api/admin/v1/personal-sessions"),
+            DummyResponse({"data": {"id": "session-1", "attributes": {"access_token": "seedtoken"}}}),
         ),
-        ("POST", "http://mas/api/admin/v1/personal-sessions/session-1/revoke"): DummyResponse({}),
-        ("GET", "http://synapse/_matrix/client/v3/directory/room/%23othrys%3Alive.bstein.dev"): DummyResponse(
-            {"room_id": "room1"}
+        (("POST", "http://mas/api/admin/v1/personal-sessions/session-1/revoke"), DummyResponse({})),
+        (
+            ("GET", "http://synapse/_matrix/client/v3/directory/room/%23othrys%3Alive.bstein.dev"),
+            DummyResponse({"room_id": "room1"}),
         ),
-        ("GET", "http://synapse/_matrix/client/v3/rooms/room1/members"): DummyResponse(
-            {"chunk": []}
+        (("GET", "http://synapse/_matrix/client/v3/rooms/room1/members"), DummyResponse({"chunk": []})),
+        (
+            ("GET", "http://mas/api/admin/v1/users?page[size]=100"),
+            DummyResponse(
+                {
+                    "data": [
+                        {"id": "user-1", "attributes": {"username": "guest-1", "legacy_guest": True}},
+                    ]
+                }
+            ),
         ),
-        ("GET", "http://mas/api/admin/v1/users?page[size]=100"): DummyResponse(
-            {
-                "data": [
-                    {"id": "user-1", "attributes": {"username": "guest-1", "legacy_guest": True}},
-                ]
-            }
+        (
+            ("POST", "http://mas/api/admin/v1/personal-sessions"),
+            DummyResponse({"data": {"id": "session-2", "attributes": {"access_token": "usertoken"}}}),
         ),
-        ("POST", "http://mas/api/admin/v1/personal-sessions"): DummyResponse(
-            {"data": {"id": "session-2", "attributes": {"access_token": "usertoken"}}}
+        (
+            ("GET", "http://synapse/_matrix/client/v3/profile/%40guest-1%3Alive.bstein.dev"),
+            DummyResponse({"displayname": None}),
         ),
-        ("GET", "http://synapse/_matrix/client/v3/profile/%40guest-1%3Alive.bstein.dev"): DummyResponse(
-            {"displayname": None}
+        (("PUT", "http://synapse/_matrix/client/v3/profile/%40guest-1%3Alive.bstein.dev/displayname"), DummyResponse({})),
+        (
+            ("GET", "http://synapse/_synapse/admin/v2/users?local=true&deactivated=false&limit=100"),
+            DummyResponse(
+                {
+                    "users": [
+                        {"name": "@guest-99:live.bstein.dev", "is_guest": True, "last_seen_ts": 0},
+                    ]
+                }
+            ),
         ),
-        ("PUT", "http://synapse/_matrix/client/v3/profile/%40guest-1%3Alive.bstein.dev/displayname"): DummyResponse({}),
-        ("GET", "http://synapse/_synapse/admin/v2/users?local=true&deactivated=false&limit=100"): DummyResponse(
-            {
-                "users": [
-                    {"name": "@guest-99:live.bstein.dev", "is_guest": True, "last_seen_ts": 0},
-                ]
-            }
+        (("DELETE", "http://synapse/_synapse/admin/v2/users/%40guest-99%3Alive.bstein.dev"), DummyResponse({})),
+        (
+            ("GET", "http://synapse/_synapse/admin/v2/users/%40guest-99%3Alive.bstein.dev"),
+            DummyResponse({"displayname": None}),
         ),
-        ("DELETE", "http://synapse/_synapse/admin/v2/users/%40guest-99%3Alive.bstein.dev"): DummyResponse({}),
-        ("GET", "http://synapse/_synapse/admin/v2/users/%40guest-99%3Alive.bstein.dev"): DummyResponse(
-            {"displayname": None}
-        ),
-        ("PUT", "http://synapse/_synapse/admin/v2/users/%40guest-99%3Alive.bstein.dev"): DummyResponse({}),
-        ("POST", "http://mas/api/admin/v1/personal-sessions/session-2/revoke"): DummyResponse({}),
-    }
+        (("PUT", "http://synapse/_synapse/admin/v2/users/%40guest-99%3Alive.bstein.dev"), DummyResponse({})),
+        (("POST", "http://mas/api/admin/v1/personal-sessions/session-2/revoke"), DummyResponse({})),
+    ]
+    response_queues: dict[tuple[str, str], list[DummyResponse]] = {}
+    for key, response in responses:
+        response_queues.setdefault(key, []).append(response)
 
     def handler(method, url, **_kwargs):
-        resp = responses.get((method, url))
-        if resp is None:
+        queue = response_queues.get((method, url))
+        if not queue:
             return DummyResponse({})
-        return resp
+        return queue.pop(0)
 
     svc = CommsService(client_factory=lambda timeout=None: DummyClient(handler, timeout=timeout))
     monkeypatch.setattr(svc, "_db_rename_numeric", lambda *_args, **_kwargs: 0)

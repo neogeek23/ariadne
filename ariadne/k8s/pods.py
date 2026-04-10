@@ -10,6 +10,13 @@ from .client import get_json
 
 @dataclass(frozen=True)
 class PodRef:
+    """Reference to a Kubernetes pod chosen for a follow-up operation.
+
+    Inputs: the pod name, namespace, and optional node name.
+    Outputs: a stable value object that higher-level helpers can pass around
+    without carrying the full Kubernetes payload.
+    """
+
     name: str
     namespace: str
     node: str | None = None
@@ -47,6 +54,13 @@ def _is_ready(pod: dict[str, Any]) -> bool:
 
 
 def list_pods(namespace: str, label_selector: str) -> list[dict[str, Any]]:
+    """Fetch pods for a namespace and selector from the Kubernetes API.
+
+    Inputs: the target namespace and a label-selector string.
+    Outputs: only dictionary pod objects so later selection logic can assume a
+    predictable payload shape.
+    """
+
     namespace = (namespace or "").strip()
     if not namespace:
         raise PodSelectionError("pod namespace missing")
@@ -58,6 +72,13 @@ def list_pods(namespace: str, label_selector: str) -> list[dict[str, Any]]:
 
 
 def select_pod(namespace: str, label_selector: str) -> PodRef:
+    """Pick the newest ready pod for a namespace and label selector.
+
+    Inputs: the namespace and selector used to query Kubernetes pods.
+    Outputs: a `PodRef` for the most recently started ready pod, or a
+    `PodSelectionError` when no safe candidate exists.
+    """
+
     pods = list_pods(namespace, label_selector)
     candidates: list[tuple[float, PodRef]] = []
     for pod in pods:

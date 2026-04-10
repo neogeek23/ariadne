@@ -15,6 +15,13 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class DatabaseConfig:
+    """Connection-pool and timeout settings for a database client.
+
+    Inputs: pool sizing and timeout values supplied by application settings.
+    Outputs: a single immutable config object so database construction remains
+    explicit and easy to test.
+    """
+
     pool_min: int = 0
     pool_max: int = 5
     connect_timeout_sec: int = 5
@@ -25,6 +32,13 @@ class DatabaseConfig:
 
 
 class Database:
+    """Thin wrapper around a psycopg connection pool for Ariadne storage.
+
+    Inputs: a Postgres DSN plus optional pool and timeout configuration.
+    Outputs: helper methods for migrations and common query patterns while
+    centralizing timeout, locking, and row-format behavior.
+    """
+
     def __init__(self, dsn: str, config: DatabaseConfig | None = None) -> None:
         if not dsn:
             raise RuntimeError("database URL is required")

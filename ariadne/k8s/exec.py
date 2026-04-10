@@ -16,7 +16,7 @@ except Exception as exc:  # pragma: no cover - import checked at runtime
 else:
     _IMPORT_ERROR = None
 
-from .pods import PodSelectionError, select_pod
+from .pods import select_pod
 from ..utils.logging import get_logger
 
 
@@ -26,6 +26,14 @@ _CORE_API = None
 
 @dataclass(frozen=True)
 class ExecResult:
+    """Container for pod exec output captured from the Kubernetes stream API.
+
+    Inputs: stdout, stderr, and the observed exit code from a command run in a
+    pod container.
+    Outputs: a small immutable result object that callers can inspect or raise
+    on without juggling stream state.
+    """
+
     stdout: str
     stderr: str
     exit_code: int | None
@@ -65,6 +73,13 @@ def _build_command(command: list[str] | str, env: dict[str, str] | None) -> list
 
 
 class PodExecutor:
+    """Run shell commands in the most suitable pod for a workload selector.
+
+    Inputs: a namespace, label selector, and optional container name.
+    Outputs: structured `ExecResult` objects or `ExecError`/`TimeoutError`
+    exceptions so service code can react consistently to pod command results.
+    """
+
     def __init__(self, namespace: str, label_selector: str, container: str | None = None) -> None:
         self._namespace = namespace
         self._label_selector = label_selector

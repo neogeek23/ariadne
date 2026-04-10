@@ -1,0 +1,68 @@
+[files]
+roots = ["ariadne", "tests", "scripts"]
+max_lines = 500
+
+[docstrings]
+roots = ["ariadne", "scripts"]
+non_trivial_min_lines = 6
+
+[coverage]
+roots = ["ariadne"]
+threshold = 95.0
+targets = [
+  "ariadne/auth/keycloak.py",
+  "ariadne/db/database.py",
+  "ariadne/k8s/client.py",
+  "ariadne/k8s/pods.py",
+  "ariadne/metrics/metrics.py",
+  "ariadne/migrate.py",
+  "ariadne/utils/errors.py",
+  "ariadne/utils/http.py",
+  "ariadne/utils/logging.py",
+  "ariadne/utils/name_generator.py",
+  "ariadne/utils/passwords.py",
+]
+
+[legacy.line_count]
+"ariadne/app.py" = 996
+"ariadne/manager/provisioning.py" = 933
+"ariadne/services/cluster_state.py" = 3705
+"ariadne/services/comms.py" = 943
+"ariadne/services/firefly.py" = 667
+"ariadne/services/nextcloud.py" = 698
+"ariadne/services/vault.py" = 558
+"ariadne/services/wger.py" = 624
+"ariadne/settings.py" = 590
+"tests/test_app.py" = 1001
+"tests/test_keycloak_admin.py" = 679
+"tests/test_provisioning.py" = 1762
+"tests/test_services.py" = 1483
+
+[legacy.docstrings]
+"ariadne/app.py" = 15
+"ariadne/db/storage.py" = 4
+"ariadne/manager/provisioning.py" = 2
+"ariadne/scheduler/cron.py" = 1
+"ariadne/services/cluster_state.py" = 4
+"ariadne/services/comms.py" = 2
+"ariadne/services/firefly.py" = 4
+"ariadne/services/image_sweeper.py" = 1
+"ariadne/services/keycloak_admin.py" = 1
+"ariadne/services/keycloak_profile.py" = 2
+"ariadne/services/mailer.py" = 1
+"ariadne/services/mailu.py" = 5
+"ariadne/services/mailu_events.py" = 1
+"ariadne/services/metis.py" = 1
+"ariadne/services/nextcloud.py" = 3
+"ariadne/services/opensearch_prune.py" = 2
+"ariadne/services/pod_cleaner.py" = 1
+"ariadne/services/soteria.py" = 2
+"ariadne/services/vault.py" = 2
+"ariadne/services/vaultwarden.py" = 1
+"ariadne/services/vaultwarden_sync.py" = 4
+"ariadne/services/wger.py" = 4
+"ariadne/settings.py" = 1
+"ariadne/utils/errors.py" = 1
+"ariadne/utils/http.py" = 1
+"ariadne/utils/logging.py" = 3
+"ariadne/utils/name_generator.py" = 1

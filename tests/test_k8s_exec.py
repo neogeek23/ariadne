@@ -63,6 +63,10 @@ def test_build_command_wraps_env() -> None:
     assert "export FOO=bar" in cmd[2]
 
 
+def test_build_command_accepts_string_without_env() -> None:
+    assert _build_command("echo hello", None) == ["/bin/sh", "-c", "echo hello"]
+
+
 def test_exec_returns_output(monkeypatch) -> None:
     monkeypatch.setattr(exec_module, "select_pod", lambda *_args, **_kwargs: PodRef("pod", "ns"))
     monkeypatch.setattr(exec_module, "_ensure_client", lambda: types.SimpleNamespace(connect_get_namespaced_pod_exec=None))
@@ -82,6 +86,41 @@ def test_exec_raises_on_failure(monkeypatch) -> None:
     executor = PodExecutor("ns", "app=test", None)
     with pytest.raises(ExecError):
         executor.exec(["false"], check=True)
+
+
+def test_exec_returns_failed_result_when_check_disabled(monkeypatch) -> None:
+    monkeypatch.setattr(exec_module, "select_pod", lambda *_args, **_kwargs: PodRef("pod", "ns"))
+    monkeypatch.setattr(exec_module, "_ensure_client", lambda: types.SimpleNamespace(connect_get_namespaced_pod_exec=None))
+    monkeypatch.setattr(exec_module, "stream", lambda *args, **kwargs: DummyStream(stderr="bad", exit_code=2))
+
+    executor = PodExecutor("ns", "app=test", None)
+    result = executor.exec(["false"], check=False)
+    assert result.ok is False
+    assert result.exit_code == 2
+
+
+def test_exec_uses_returncode_when_exit_code_never_arrives(monkeypatch) -> None:
+    class ReturncodeOnlyStream(DummyStream):
+        def __init__(self):
+            super().__init__(stdout="ok", exit_code=7)
+            self._exit_code_ready = False
+            self._updated = False
+
+        def update(self, timeout: int = 1) -> None:
+            self._updated = True
+            self._open = False
+
+        def peek_exit_code(self) -> bool:
+            return False
+
+    monkeypatch.setattr(exec_module, "select_pod", lambda *_args, **_kwargs: PodRef("pod", "ns"))
+    monkeypatch.setattr(exec_module, "_ensure_client", lambda: types.SimpleNamespace(connect_get_namespaced_pod_exec=None))
+    monkeypatch.setattr(exec_module, "stream", lambda *args, **kwargs: ReturncodeOnlyStream())
+
+    executor = PodExecutor("ns", "app=test", None)
+    result = executor.exec(["echo", "ok"], check=False)
+    assert result.exit_code == 7
+    assert result.ok is False
 
 
 def test_exec_times_out(monkeypatch) -> None:
@@ -115,3 +154,18 @@ def test_ensure_client_fallback(monkeypatch) -> None:
     monkeypatch.setattr(exec_module, "client", types.SimpleNamespace(CoreV1Api=lambda: dummy_api))
 
     assert exec_module._ensure_client() is dummy_api
+
+
+def test_ensure_client_raises_when_kubernetes_import_failed(monkeypatch) -> None:
+    monkeypatch.setattr(exec_module, "_CORE_API", None)
+    monkeypatch.setattr(exec_module, "_IMPORT_ERROR", RuntimeError("missing"))
+
+    with pytest.raises(RuntimeError):
+        exec_module._ensure_client()
+
+
+def test_ensure_client_reuses_cached_client(monkeypatch) -> None:
+    cached = object()
+    monkeypatch.setattr(exec_module, "_CORE_API", cached)
+    monkeypatch.setattr(exec_module, "_IMPORT_ERROR", None)
+    assert exec_module._ensure_client() is cached

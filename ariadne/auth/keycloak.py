@@ -12,6 +12,13 @@ from ..settings import settings
 
 @dataclass(frozen=True)
 class AuthContext:
+    """Authenticated user details returned by the OIDC verifier.
+
+    Inputs: normalized claims extracted from a validated bearer token.
+    Outputs: a compact object that downstream handlers can trust without
+    repeating token parsing logic.
+    """
+
     username: str
     email: str
     groups: list[str]
@@ -19,6 +26,13 @@ class AuthContext:
 
 
 class KeycloakOIDC:
+    """Validate Keycloak-issued access tokens for Ariadne API requests.
+
+    Inputs: the JWKS URL, expected issuer, and client identifier.
+    Outputs: verified token claims after signature and audience checks so the
+    API can make authorization decisions safely.
+    """
+
     def __init__(self, jwks_url: str, issuer: str, client_id: str) -> None:
         self._jwks_url = jwks_url
         self._issuer = issuer
@@ -97,6 +111,13 @@ class KeycloakOIDC:
 
 
 class Authenticator:
+    """Convert bearer tokens into normalized Ariadne auth contexts.
+
+    Inputs: raw bearer tokens from incoming API requests.
+    Outputs: an `AuthContext` with cleaned usernames, emails, and groups so
+    endpoint handlers can stay focused on business logic.
+    """
+
     def __init__(self) -> None:
         self._oidc = KeycloakOIDC(settings.keycloak_jwks_url, settings.keycloak_issuer, settings.keycloak_client_id)
 
