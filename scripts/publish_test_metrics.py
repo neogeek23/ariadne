@@ -9,6 +9,9 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 
+HTTP_BAD_REQUEST = 400
+MIN_METRIC_FIELDS = 2
+
 
 def _escape_label(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
@@ -73,7 +76,7 @@ def _post_text(url: str, payload: str) -> None:
         headers={"Content-Type": "text/plain"},
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
-        if resp.status >= 400:
+        if resp.status >= HTTP_BAD_REQUEST:
             raise RuntimeError(f"metrics push failed status={resp.status}")
 
 
@@ -88,7 +91,7 @@ def _fetch_existing_counter(pushgateway_url: str, metric: str, labels: dict[str,
         if any(f'{k}="{v}"' not in line for k, v in labels.items()):
             continue
         parts = line.split()
-        if len(parts) < 2:
+        if len(parts) < MIN_METRIC_FIELDS:
             continue
         try:
             return float(parts[1])

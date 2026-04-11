@@ -1,0 +1,1 @@
+"""Ariadne test suite package."""

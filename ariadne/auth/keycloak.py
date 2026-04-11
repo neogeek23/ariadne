@@ -55,7 +55,7 @@ class KeycloakOIDC:
     def _decode_claims(self, token: str, key: dict[str, Any]) -> dict[str, Any]:
         return jwt.decode(
             token,
-            key=jwt.algorithms.RSAAlgorithm.from_jwk(key),
+            key=jwt.PyJWK.from_dict(key).key,
             algorithms=["RS256"],
             options={"verify_aud": False},
             issuer=self._issuer,

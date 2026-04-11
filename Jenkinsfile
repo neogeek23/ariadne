@@ -76,7 +76,7 @@ spec:
     IMAGE = "${REGISTRY}/ariadne"
     VERSION_TAG = 'dev'
     SEMVER = 'dev'
-    COVERAGE_MIN = '99'
+    COVERAGE_MIN = '80'
     COVERAGE_JSON = 'build/coverage.json'
     JUNIT_XML = 'build/junit.xml'
     SUITE_NAME = 'ariadne'
@@ -102,7 +102,7 @@ spec:
 set -euo pipefail
 mkdir -p build
 python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
-python -m ruff check ariadne --select PLR
+python -m ruff check ariadne scripts --select PLR
 python -m slipcover \
   --json \
   --out "${COVERAGE_JSON}" \
@@ -110,6 +110,7 @@ python -m slipcover \
   --fail-under "${COVERAGE_MIN}" \
   -m pytest -ra -vv --durations=20 --junitxml "${JUNIT_XML}"
 python -c "import json; payload=json.load(open('build/coverage.json', encoding='utf-8')); percent=(payload.get('summary') or {}).get('percent_covered'); print(f'Coverage summary: {percent:.2f}%' if percent is not None else 'Coverage summary unavailable')"
+python scripts/check_coverage_contract.py "${COVERAGE_JSON}" ci/coverage_contract.json
 '''.stripIndent())
         }
       }

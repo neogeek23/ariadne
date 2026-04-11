@@ -1,0 +1,23 @@
+{
+  "phase": "phase-1",
+  "files": {
+    "ariadne/services/cluster_state.py": 88,
+    "ariadne/services/cluster_state_impl/analysis.py": 55,
+    "ariadne/services/cluster_state_impl/attention.py": 79,
+    "ariadne/services/cluster_state_impl/common.py": 64,
+    "ariadne/services/cluster_state_impl/context.py": 68,
+    "ariadne/services/cluster_state_impl/inventory.py": 81,
+    "ariadne/services/cluster_state_impl/k8s.py": 76,
+    "ariadne/services/cluster_state_impl/metrics.py": 42,
+    "ariadne/services/cluster_state_impl/metrics_extra.py": 87,
+    "ariadne/services/cluster_state_impl/nodes.py": 24,
+    "ariadne/services/cluster_state_impl/pods.py": 67,
+    "ariadne/services/cluster_state_impl/profiles.py": 70,
+    "ariadne/services/cluster_state_impl/trends.py": 73,
+    "ariadne/services/cluster_state_impl/vm.py": 48,
+    "ariadne/services/comms.py": 95,
+    "ariadne/services/comms_guest.py": 65,
+    "ariadne/services/comms_room.py": 90,
+    "ariadne/services/comms_support.py": 88
+  }
+}
