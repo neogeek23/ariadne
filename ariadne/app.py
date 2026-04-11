@@ -26,7 +26,9 @@ from .services.mailu_events import mailu_events
 from .services.nextcloud import nextcloud
 from .services.image_sweeper import image_sweeper
 from .services.metis import metis
+from .services.metis_token_sync import metis_token_sync
 from .services.opensearch_prune import prune_indices
+from .services.platform_quality_probe import platform_quality_probe
 from .services.pod_cleaner import clean_finished_pods
 from .services.vaultwarden_sync import run_vaultwarden_sync
 from .services.vault import vault
@@ -316,6 +318,16 @@ def _startup() -> None:
         lambda: metis.watch_sentinel(),
     )
     scheduler.add_task(
+        "schedule.metis_k3s_token_sync",
+        settings.metis_k3s_token_sync_cron,
+        lambda: metis_token_sync.run(wait=True),
+    )
+    scheduler.add_task(
+        "schedule.platform_quality_suite_probe",
+        settings.platform_quality_suite_probe_cron,
+        lambda: platform_quality_probe.run(wait=True),
+    )
+    scheduler.add_task(
         "schedule.vault_k8s_auth",
         settings.vault_k8s_auth_cron,
         lambda: vault.sync_k8s_auth(wait=True),
@@ -368,6 +380,8 @@ def _startup() -> None:
             "opensearch_prune_cron": settings.opensearch_prune_cron,
             "image_sweeper_cron": settings.image_sweeper_cron,
             "metis_sentinel_watch_cron": settings.metis_sentinel_watch_cron,
+            "metis_k3s_token_sync_cron": settings.metis_k3s_token_sync_cron,
+            "platform_quality_suite_probe_cron": settings.platform_quality_suite_probe_cron,
             "vault_k8s_auth_cron": settings.vault_k8s_auth_cron,
             "vault_oidc_cron": settings.vault_oidc_cron,
             "comms_guest_name_cron": settings.comms_guest_name_cron,

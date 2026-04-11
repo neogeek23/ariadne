@@ -161,6 +161,13 @@ class Settings:
     image_sweeper_service_account: str
     image_sweeper_job_ttl_sec: int
     image_sweeper_wait_timeout_sec: float
+    platform_quality_probe_namespace: str
+    platform_quality_probe_script_configmap: str
+    platform_quality_probe_image: str
+    platform_quality_probe_job_ttl_sec: int
+    platform_quality_probe_wait_timeout_sec: float
+    platform_quality_probe_pushgateway_url: str
+    platform_quality_probe_http_timeout_sec: int
 
     vaultwarden_namespace: str
     vaultwarden_pod_label: str
@@ -217,6 +224,16 @@ class Settings:
     metis_watch_url: str
     metis_timeout_sec: float
     metis_sentinel_watch_cron: str
+    metis_token_sync_namespace: str
+    metis_token_sync_service_account: str
+    metis_token_sync_node_name: str
+    metis_token_sync_image: str
+    metis_token_sync_job_ttl_sec: int
+    metis_token_sync_wait_timeout_sec: float
+    metis_token_sync_vault_addr: str
+    metis_token_sync_vault_k8s_role: str
+    metis_k3s_token_sync_cron: str
+    platform_quality_suite_probe_cron: str
 
     opensearch_url: str
     opensearch_limit_bytes: int
@@ -425,6 +442,24 @@ class Settings:
         }
 
     @classmethod
+    def _platform_quality_probe_config(cls) -> dict[str, Any]:
+        return {
+            "platform_quality_probe_namespace": _env("PLATFORM_QUALITY_PROBE_NAMESPACE", "monitoring"),
+            "platform_quality_probe_script_configmap": _env(
+                "PLATFORM_QUALITY_PROBE_SCRIPT_CONFIGMAP",
+                "platform-quality-suite-probe-script",
+            ),
+            "platform_quality_probe_image": _env("PLATFORM_QUALITY_PROBE_IMAGE", "curlimages/curl:8.12.1"),
+            "platform_quality_probe_job_ttl_sec": _env_int("PLATFORM_QUALITY_PROBE_JOB_TTL_SEC", 1800),
+            "platform_quality_probe_wait_timeout_sec": _env_float("PLATFORM_QUALITY_PROBE_WAIT_TIMEOUT_SEC", 180.0),
+            "platform_quality_probe_pushgateway_url": _env(
+                "PLATFORM_QUALITY_PROBE_PUSHGATEWAY_URL",
+                "http://platform-quality-gateway.monitoring.svc.cluster.local:9091",
+            ).rstrip("/"),
+            "platform_quality_probe_http_timeout_sec": _env_int("PLATFORM_QUALITY_PROBE_HTTP_TIMEOUT_SECONDS", 12),
+        }
+
+    @classmethod
     def _vaultwarden_config(cls) -> dict[str, Any]:
         return {
             "vaultwarden_namespace": _env("VAULTWARDEN_NAMESPACE", "vaultwarden"),
@@ -465,6 +500,11 @@ class Settings:
             "comms_reset_room_cron": _env("ARIADNE_SCHEDULE_COMMS_RESET_ROOM", "0 0 1 1 *"),
             "comms_seed_room_cron": _env("ARIADNE_SCHEDULE_COMMS_SEED_ROOM", "*/10 * * * *"),
             "keycloak_profile_cron": _env("ARIADNE_SCHEDULE_KEYCLOAK_PROFILE", "0 */6 * * *"),
+            "metis_k3s_token_sync_cron": _env("ARIADNE_SCHEDULE_METIS_K3S_TOKEN_SYNC", "11 */6 * * *"),
+            "platform_quality_suite_probe_cron": _env(
+                "ARIADNE_SCHEDULE_PLATFORM_QUALITY_SUITE_PROBE",
+                "*/15 * * * *",
+            ),
         }
 
     @classmethod
@@ -487,6 +527,17 @@ class Settings:
             "metis_watch_url": _env("METIS_WATCH_URL", "").rstrip("/"),
             "metis_timeout_sec": _env_float("METIS_TIMEOUT_SEC", 10.0),
             "metis_sentinel_watch_cron": _env("ARIADNE_SCHEDULE_METIS_SENTINEL_WATCH", "*/15 * * * *"),
+            "metis_token_sync_namespace": _env("METIS_TOKEN_SYNC_NAMESPACE", "maintenance"),
+            "metis_token_sync_service_account": _env("METIS_TOKEN_SYNC_SERVICE_ACCOUNT", "metis-token-sync"),
+            "metis_token_sync_node_name": _env("METIS_TOKEN_SYNC_NODE_NAME", "titan-0a"),
+            "metis_token_sync_image": _env("METIS_TOKEN_SYNC_IMAGE", "hashicorp/vault:1.17.6"),
+            "metis_token_sync_job_ttl_sec": _env_int("METIS_TOKEN_SYNC_JOB_TTL_SEC", 1800),
+            "metis_token_sync_wait_timeout_sec": _env_float("METIS_TOKEN_SYNC_WAIT_TIMEOUT_SEC", 180.0),
+            "metis_token_sync_vault_addr": _env(
+                "METIS_TOKEN_SYNC_VAULT_ADDR",
+                "http://vault.vault.svc.cluster.local:8200",
+            ).rstrip("/"),
+            "metis_token_sync_vault_k8s_role": _env("METIS_TOKEN_SYNC_VAULT_K8S_ROLE", "maintenance-metis-token-sync"),
         }
 
     @classmethod
@@ -513,6 +564,7 @@ class Settings:
         vault_cfg = cls._vault_config()
         comms_cfg = cls._comms_config()
         image_cfg = cls._image_sweeper_config()
+        platform_quality_probe_cfg = cls._platform_quality_probe_config()
         vaultwarden_cfg = cls._vaultwarden_config()
         schedule_cfg = cls._schedule_config()
         cluster_cfg = cls._cluster_state_config()
@@ -552,6 +604,7 @@ class Settings:
             **vault_cfg,
             **comms_cfg,
             **image_cfg,
+            **platform_quality_probe_cfg,
             **vaultwarden_cfg,
             **schedule_cfg,
             **cluster_cfg,
