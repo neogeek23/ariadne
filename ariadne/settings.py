@@ -168,6 +168,9 @@ class Settings:
     platform_quality_probe_wait_timeout_sec: float
     platform_quality_probe_pushgateway_url: str
     platform_quality_probe_http_timeout_sec: int
+    jenkins_workspace_namespace: str
+    jenkins_workspace_pvc_prefix: str
+    jenkins_workspace_cleanup_min_age_hours: float
 
     vaultwarden_namespace: str
     vaultwarden_pod_label: str
@@ -234,6 +237,7 @@ class Settings:
     metis_token_sync_vault_k8s_role: str
     metis_k3s_token_sync_cron: str
     platform_quality_suite_probe_cron: str
+    jenkins_workspace_cleanup_cron: str
 
     opensearch_url: str
     opensearch_limit_bytes: int
@@ -460,6 +464,14 @@ class Settings:
         }
 
     @classmethod
+    def _jenkins_workspace_cleanup_config(cls) -> dict[str, Any]:
+        return {
+            "jenkins_workspace_namespace": _env("JENKINS_WORKSPACE_NAMESPACE", "jenkins"),
+            "jenkins_workspace_pvc_prefix": _env("JENKINS_WORKSPACE_PVC_PREFIX", "pvc-workspace-"),
+            "jenkins_workspace_cleanup_min_age_hours": _env_float("JENKINS_WORKSPACE_CLEANUP_MIN_AGE_HOURS", 12.0),
+        }
+
+    @classmethod
     def _vaultwarden_config(cls) -> dict[str, Any]:
         return {
             "vaultwarden_namespace": _env("VAULTWARDEN_NAMESPACE", "vaultwarden"),
@@ -504,6 +516,10 @@ class Settings:
             "platform_quality_suite_probe_cron": _env(
                 "ARIADNE_SCHEDULE_PLATFORM_QUALITY_SUITE_PROBE",
                 "*/15 * * * *",
+            ),
+            "jenkins_workspace_cleanup_cron": _env(
+                "ARIADNE_SCHEDULE_JENKINS_WORKSPACE_CLEANUP",
+                "45 */6 * * *",
             ),
         }
 
@@ -565,6 +581,7 @@ class Settings:
         comms_cfg = cls._comms_config()
         image_cfg = cls._image_sweeper_config()
         platform_quality_probe_cfg = cls._platform_quality_probe_config()
+        jenkins_workspace_cleanup_cfg = cls._jenkins_workspace_cleanup_config()
         vaultwarden_cfg = cls._vaultwarden_config()
         schedule_cfg = cls._schedule_config()
         cluster_cfg = cls._cluster_state_config()
@@ -605,6 +622,7 @@ class Settings:
             **comms_cfg,
             **image_cfg,
             **platform_quality_probe_cfg,
+            **jenkins_workspace_cleanup_cfg,
             **vaultwarden_cfg,
             **schedule_cfg,
             **cluster_cfg,

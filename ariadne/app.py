@@ -25,6 +25,7 @@ from .services.mailu import mailu
 from .services.mailu_events import mailu_events
 from .services.nextcloud import nextcloud
 from .services.image_sweeper import image_sweeper
+from .services.jenkins_workspace_cleanup import cleanup_jenkins_workspace_storage
 from .services.metis import metis
 from .services.metis_token_sync import metis_token_sync
 from .services.opensearch_prune import prune_indices
@@ -328,6 +329,11 @@ def _startup() -> None:
         lambda: platform_quality_probe.run(wait=True),
     )
     scheduler.add_task(
+        "schedule.jenkins_workspace_cleanup",
+        settings.jenkins_workspace_cleanup_cron,
+        cleanup_jenkins_workspace_storage,
+    )
+    scheduler.add_task(
         "schedule.vault_k8s_auth",
         settings.vault_k8s_auth_cron,
         lambda: vault.sync_k8s_auth(wait=True),
@@ -382,6 +388,7 @@ def _startup() -> None:
             "metis_sentinel_watch_cron": settings.metis_sentinel_watch_cron,
             "metis_k3s_token_sync_cron": settings.metis_k3s_token_sync_cron,
             "platform_quality_suite_probe_cron": settings.platform_quality_suite_probe_cron,
+            "jenkins_workspace_cleanup_cron": settings.jenkins_workspace_cleanup_cron,
             "vault_k8s_auth_cron": settings.vault_k8s_auth_cron,
             "vault_oidc_cron": settings.vault_oidc_cron,
             "comms_guest_name_cron": settings.comms_guest_name_cron,
