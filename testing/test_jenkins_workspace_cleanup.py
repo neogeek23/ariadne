@@ -290,7 +290,7 @@ def test_cleanup_jenkins_workspace_storage_failure(monkeypatch) -> None:
     ) == before_failures + 1
 
 
-def test_cleanup_jenkins_workspace_storage_guard_blocks_mass_delete(monkeypatch) -> None:
+def test_cleanup_jenkins_workspace_storage_guard_caps_mass_delete(monkeypatch) -> None:
     monkeypatch.setattr(cleanup_module, "settings", _dummy_settings(dry_run=False, max_deletions=1))
 
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -312,11 +312,12 @@ def test_cleanup_jenkins_workspace_storage_guard_blocks_mass_delete(monkeypatch)
 
     summary = cleanup_module.cleanup_jenkins_workspace_storage()
 
-    assert summary.failures == 1
+    assert summary.failures == 0
     assert summary.pvcs_planned == 1
     assert summary.pvs_planned == 1
-    assert summary.volumes_planned == 2
-    assert summary.pvcs_deleted == 0
+    assert summary.volumes_planned == 1
+    assert summary.pvcs_deleted == 1
     assert summary.pvs_deleted == 0
     assert summary.volumes_deleted == 0
-    assert deleted_paths == []
+    assert summary.skipped == 2
+    assert deleted_paths == ["/api/v1/namespaces/jenkins/persistentvolumeclaims/pvc-workspace-stale"]

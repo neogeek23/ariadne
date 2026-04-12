@@ -371,6 +371,7 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
         removed_pv_names: set[str] = set()
         stale_volumes = _workspace_longhorn_candidates(all_pv_names, removed_pv_names)
         planned_total = len(stale_pvs) + len(stale_pvcs) + len(stale_volumes)
+        deletion_budget: int | None = None
 
         if dry_run:
             logger.info(
@@ -386,13 +387,14 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                     "max_deletions": max_deletions,
                 },
             )
-        elif planned_total > max_deletions:
-            failures += 1
+        else:
+            deletion_budget = max_deletions
+        if not dry_run and planned_total > max_deletions:
             logger.warning(
-                "jenkins workspace cleanup blocked by max deletions guard",
+                "jenkins workspace cleanup capped by max deletions guard",
                 extra={
                     "event": "jenkins_workspace_cleanup",
-                    "status": "guard_blocked",
+                    "status": "guard_capped",
                     "namespace": namespace,
                     "dry_run": False,
                     "planned_total": planned_total,
@@ -402,19 +404,6 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                     "planned_volumes": len(stale_volumes),
                 },
             )
-            summary = JenkinsWorkspaceCleanupSummary(
-                pvs_planned=len(stale_pvs),
-                pvcs_planned=len(stale_pvcs),
-                volumes_planned=len(stale_volumes),
-                pvs_deleted=0,
-                pvcs_deleted=0,
-                volumes_deleted=0,
-                skipped=skipped,
-                failures=failures,
-                dry_run=dry_run,
-            )
-            _record_metrics(summary)
-            return summary
 
         for pvc in stale_pvcs:
             claim_name = pvc.name
@@ -423,6 +412,11 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                 continue
             if dry_run:
                 continue
+            if deletion_budget is not None and deletion_budget <= 0:
+                skipped += 1
+                continue
+            if deletion_budget is not None:
+                deletion_budget -= 1
             try:
                 delete_json(pvc.path)
                 pvcs_deleted += 1
@@ -440,6 +434,11 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                 continue
             if dry_run:
                 continue
+            if deletion_budget is not None and deletion_budget <= 0:
+                skipped += 1
+                continue
+            if deletion_budget is not None:
+                deletion_budget -= 1
             try:
                 delete_json(pv.path)
                 removed_pv_names.add(pv_name)
@@ -459,6 +458,11 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                 continue
             if dry_run:
                 continue
+            if deletion_budget is not None and deletion_budget <= 0:
+                skipped += 1
+                continue
+            if deletion_budget is not None:
+                deletion_budget -= 1
             try:
                 delete_json(volume.path)
                 volumes_deleted += 1
