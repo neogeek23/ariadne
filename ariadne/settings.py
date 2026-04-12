@@ -171,6 +171,8 @@ class Settings:
     jenkins_workspace_namespace: str
     jenkins_workspace_pvc_prefix: str
     jenkins_workspace_cleanup_min_age_hours: float
+    jenkins_workspace_cleanup_dry_run: bool
+    jenkins_workspace_cleanup_max_deletions_per_run: int
 
     vaultwarden_namespace: str
     vaultwarden_pod_label: str
@@ -469,6 +471,11 @@ class Settings:
             "jenkins_workspace_namespace": _env("JENKINS_WORKSPACE_NAMESPACE", "jenkins"),
             "jenkins_workspace_pvc_prefix": _env("JENKINS_WORKSPACE_PVC_PREFIX", "pvc-workspace-"),
             "jenkins_workspace_cleanup_min_age_hours": _env_float("JENKINS_WORKSPACE_CLEANUP_MIN_AGE_HOURS", 12.0),
+            "jenkins_workspace_cleanup_dry_run": _env_bool("JENKINS_WORKSPACE_CLEANUP_DRY_RUN", "false"),
+            "jenkins_workspace_cleanup_max_deletions_per_run": _env_int(
+                "JENKINS_WORKSPACE_CLEANUP_MAX_DELETIONS_PER_RUN",
+                20,
+            ),
         }
 
     @classmethod
