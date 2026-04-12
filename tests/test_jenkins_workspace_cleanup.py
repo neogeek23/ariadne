@@ -305,6 +305,56 @@ def test_cleanup_jenkins_workspace_storage_failure(monkeypatch) -> None:
     ) == before_failures + 1
 
 
+def test_cleanup_jenkins_workspace_storage_uses_longhorn_kubernetes_status(monkeypatch) -> None:
+    monkeypatch.setattr(cleanup_module, "settings", _dummy_settings(dry_run=False))
+    deleted_paths: list[str] = []
+
+    def fake_get_json(path: str):
+        if path == "/api/v1/namespaces/jenkins/pods":
+            return {"items": []}
+        if path == "/api/v1/namespaces/jenkins/persistentvolumeclaims":
+            return {"items": []}
+        if path == "/api/v1/persistentvolumes":
+            return {"items": []}
+        if path == "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes":
+            return {
+                "items": [
+                    {
+                        "metadata": {
+                            "name": "pvc-orphan-kstatus",
+                            "creationTimestamp": "2020-01-01T00:00:00Z",
+                        },
+                        "status": {
+                            "state": "detached",
+                            "isAttached": False,
+                            "robustness": "unknown",
+                            "kubernetesStatus": {
+                                "namespace": "jenkins",
+                                "pvcName": "pvc-workspace-kstatus",
+                                "pvName": "pvc-orphan-kstatus",
+                            },
+                        },
+                        "spec": {"frontend": "blockdev"},
+                    }
+                ]
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    def fake_delete_json(path: str):
+        deleted_paths.append(path)
+        return {"status": "Success"}
+
+    monkeypatch.setattr(cleanup_module, "get_json", fake_get_json)
+    monkeypatch.setattr(cleanup_module, "delete_json", fake_delete_json)
+
+    summary = cleanup_module.cleanup_jenkins_workspace_storage()
+
+    assert summary.volumes_planned == 1
+    assert summary.volumes_deleted == 1
+    assert summary.failures == 0
+    assert deleted_paths == ["/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/pvc-orphan-kstatus"]
+
+
 def test_cleanup_jenkins_workspace_storage_guard_caps_mass_delete(monkeypatch) -> None:
     monkeypatch.setattr(cleanup_module, "settings", _dummy_settings(dry_run=False, max_deletions=1))
 
