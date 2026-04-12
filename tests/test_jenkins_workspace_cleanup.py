@@ -111,6 +111,7 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                         "creationTimestamp": old_iso,
                         "labels": {
                             "kubernetes.io/created-for/pvc/name": "pvc-workspace-orphan",
+                            "kubernetes.io/created-for/pvc/namespace": "jenkins",
                         },
                     }
                 },
@@ -120,6 +121,7 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                         "creationTimestamp": old_iso,
                         "labels": {
                             "kubernetes.io/created-for/pvc/name": "pvc-workspace-annotated-active",
+                            "kubernetes.io/created-for/pvc/namespace": "jenkins",
                         },
                     },
                     "status": {"state": "attached", "isAttached": True, "robustness": "healthy"},
@@ -127,10 +129,21 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                 },
                 {
                     "metadata": {
+                        "name": "pvc-orphan-other-namespace",
+                        "creationTimestamp": old_iso,
+                        "labels": {
+                            "kubernetes.io/created-for/pvc/name": "pvc-workspace-orphan",
+                            "kubernetes.io/created-for/pvc/namespace": "nextcloud",
+                        },
+                    }
+                },
+                {
+                    "metadata": {
                         "name": "pvc-orphan-fresh",
                         "creationTimestamp": now_iso,
                         "labels": {
                             "kubernetes.io/created-for/pvc/name": "pvc-workspace-fresh",
+                            "kubernetes.io/created-for/pvc/namespace": "jenkins",
                         },
                     }
                 },
@@ -141,6 +154,7 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                         "deletionTimestamp": old_iso,
                         "labels": {
                             "kubernetes.io/created-for/pvc/name": "pvc-workspace-orphan",
+                            "kubernetes.io/created-for/pvc/namespace": "jenkins",
                         },
                     }
                 },
@@ -238,6 +252,7 @@ def test_cleanup_jenkins_workspace_storage(monkeypatch) -> None:
     assert "/api/v1/persistentvolumes/pvc-old" in deleted_paths
     assert "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/pvc-old" in deleted_paths
     assert "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/pvc-orphan" in deleted_paths
+    assert "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/pvc-orphan-other-namespace" not in deleted_paths
     assert "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/pvc-attached" not in deleted_paths
     assert _metric_value(
         "ariadne_jenkins_workspace_cleanup_runs_total",

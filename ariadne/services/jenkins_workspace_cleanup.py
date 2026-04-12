@@ -263,6 +263,7 @@ def _workspace_longhorn_candidates(all_pv_names: set[str], removed_pv_names: set
 
         labels = metadata.get("labels") if isinstance(metadata.get("labels"), dict) else {}
         pvc_name = labels.get("kubernetes.io/created-for/pvc/name")
+        pvc_namespace = labels.get("kubernetes.io/created-for/pvc/namespace")
         robust_state = status.get("robustness")
         state = status.get("state")
         attached = status.get("isAttached")
@@ -270,7 +271,14 @@ def _workspace_longhorn_candidates(all_pv_names: set[str], removed_pv_names: set
         should_delete = False
         if name in removed_pv_names:
             should_delete = True
-        elif _is_workspace_name(pvc_name) and name not in all_pv_names:
+        elif (
+            _is_workspace_name(pvc_name)
+            and name not in all_pv_names
+            and (
+                pvc_namespace in {None, ""}
+                or pvc_namespace == settings.jenkins_workspace_namespace
+            )
+        ):
             should_delete = True
         if not should_delete:
             continue
