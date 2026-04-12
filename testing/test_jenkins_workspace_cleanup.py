@@ -13,12 +13,13 @@ def _metric_value(name: str, labels: dict[str, str]) -> float:
     return float(value) if value is not None else 0.0
 
 
-def _dummy_settings(*, dry_run: bool) -> types.SimpleNamespace:
+def _dummy_settings(*, dry_run: bool, max_deletions: int = 20) -> types.SimpleNamespace:
     return types.SimpleNamespace(
         jenkins_workspace_namespace="jenkins",
         jenkins_workspace_pvc_prefix="pvc-workspace-",
         jenkins_workspace_cleanup_min_age_hours=1.0,
         jenkins_workspace_cleanup_dry_run=dry_run,
+        jenkins_workspace_cleanup_max_deletions_per_run=max_deletions,
     )
 
 
@@ -58,6 +59,14 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                     "metadata": {"name": "pvc-workspace-fresh", "creationTimestamp": now_iso},
                     "status": {"phase": "Lost"},
                 },
+                {
+                    "metadata": {
+                        "name": "pvc-workspace-deleting",
+                        "creationTimestamp": old_iso,
+                        "deletionTimestamp": old_iso,
+                    },
+                    "status": {"phase": "Lost"},
+                },
             ]
         },
         "/api/v1/persistentvolumes": {
@@ -81,6 +90,15 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                     "metadata": {"name": "pvc-fresh", "creationTimestamp": now_iso},
                     "status": {"phase": "Released"},
                     "spec": {"claimRef": {"namespace": "jenkins", "name": "pvc-workspace-fresh"}},
+                },
+                {
+                    "metadata": {
+                        "name": "pvc-deleting",
+                        "creationTimestamp": old_iso,
+                        "deletionTimestamp": old_iso,
+                    },
+                    "status": {"phase": "Released"},
+                    "spec": {"claimRef": {"namespace": "jenkins", "name": "pvc-workspace-deleting"}},
                 },
             ]
         },
@@ -113,6 +131,16 @@ def _fake_payloads(now_iso: str, old_iso: str) -> dict[str, dict[str, object]]:
                         "creationTimestamp": now_iso,
                         "labels": {
                             "kubernetes.io/created-for/pvc/name": "pvc-workspace-fresh",
+                        },
+                    }
+                },
+                {
+                    "metadata": {
+                        "name": "pvc-vol-deleting",
+                        "creationTimestamp": old_iso,
+                        "deletionTimestamp": old_iso,
+                        "labels": {
+                            "kubernetes.io/created-for/pvc/name": "pvc-workspace-orphan",
                         },
                     }
                 },
@@ -156,9 +184,9 @@ def test_cleanup_jenkins_workspace_storage_dry_run(monkeypatch) -> None:
     assert summary.pvcs_planned == 1
     assert summary.pvs_planned == 1
     assert summary.volumes_planned == 2
-    assert summary.pvcs_deleted == 1
-    assert summary.pvs_deleted == 1
-    assert summary.volumes_deleted == 2
+    assert summary.pvcs_deleted == 0
+    assert summary.pvs_deleted == 0
+    assert summary.volumes_deleted == 0
     assert summary.failures == 0
     assert deleted_paths == []
     assert _metric_value(
@@ -260,3 +288,35 @@ def test_cleanup_jenkins_workspace_storage_failure(monkeypatch) -> None:
         "ariadne_jenkins_workspace_cleanup_objects_total",
         {"kind": "cleanup", "action": "failed", "mode": "delete"},
     ) == before_failures + 1
+
+
+def test_cleanup_jenkins_workspace_storage_guard_blocks_mass_delete(monkeypatch) -> None:
+    monkeypatch.setattr(cleanup_module, "settings", _dummy_settings(dry_run=False, max_deletions=1))
+
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    old_iso = "2020-01-01T00:00:00Z"
+    payloads = _fake_payloads(now_iso, old_iso)
+    deleted_paths: list[str] = []
+
+    def fake_get_json(path: str):
+        if path in payloads:
+            return payloads[path]
+        raise AssertionError(f"unexpected path: {path}")
+
+    def fake_delete_json(path: str):
+        deleted_paths.append(path)
+        return {"status": "Success"}
+
+    monkeypatch.setattr(cleanup_module, "get_json", fake_get_json)
+    monkeypatch.setattr(cleanup_module, "delete_json", fake_delete_json)
+
+    summary = cleanup_module.cleanup_jenkins_workspace_storage()
+
+    assert summary.failures == 1
+    assert summary.pvcs_planned == 1
+    assert summary.pvs_planned == 1
+    assert summary.volumes_planned == 2
+    assert summary.pvcs_deleted == 0
+    assert summary.pvs_deleted == 0
+    assert summary.volumes_deleted == 0
+    assert deleted_paths == []

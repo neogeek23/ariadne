@@ -120,6 +120,11 @@ def _is_old_enough(metadata: dict[str, Any]) -> bool:
     return datetime.now(timezone.utc) - created_at >= min_age
 
 
+def _is_deleting(metadata: dict[str, Any]) -> bool:
+    deletion_ts = metadata.get("deletionTimestamp")
+    return isinstance(deletion_ts, str) and bool(deletion_ts.strip())
+
+
 def _is_workspace_name(name: Any) -> bool:
     return isinstance(name, str) and name.startswith(settings.jenkins_workspace_pvc_prefix)
 
@@ -128,7 +133,6 @@ def _active_workspace_claims() -> set[str]:
     """Collect currently referenced Jenkins workspace PVC names from pods."""
 
     namespace = settings.jenkins_workspace_namespace
-    prefix = settings.jenkins_workspace_pvc_prefix
     payload = get_json(f"/api/v1/namespaces/{namespace}/pods")
     items = payload.get("items") if isinstance(payload.get("items"), list) else []
     active: set[str] = set()
@@ -158,7 +162,6 @@ def _workspace_pv_candidates(active_claims: set[str]) -> tuple[list[_CleanupCand
     """Find releasable Jenkins workspace PVs and keep a set of all PV names."""
 
     namespace = settings.jenkins_workspace_namespace
-    prefix = settings.jenkins_workspace_pvc_prefix
     payload = get_json("/api/v1/persistentvolumes")
     items = payload.get("items") if isinstance(payload.get("items"), list) else []
     candidates: list[_CleanupCandidate] = []
@@ -181,6 +184,8 @@ def _workspace_pv_candidates(active_claims: set[str]) -> tuple[list[_CleanupCand
         if claim_namespace != namespace:
             continue
         if not _is_workspace_name(claim_name):
+            continue
+        if _is_deleting(metadata):
             continue
         if claim_name in active_claims:
             continue
@@ -218,6 +223,8 @@ def _workspace_pvc_candidates(active_claims: set[str]) -> list[_CleanupCandidate
         claim_name = metadata.get("name")
         phase = status.get("phase")
         if not _is_workspace_name(claim_name):
+            continue
+        if _is_deleting(metadata):
             continue
         if claim_name in active_claims:
             continue
@@ -266,6 +273,8 @@ def _workspace_longhorn_candidates(all_pv_names: set[str], removed_pv_names: set
         elif _is_workspace_name(pvc_name) and name not in all_pv_names:
             should_delete = True
         if not should_delete:
+            continue
+        if _is_deleting(metadata):
             continue
         if not _is_old_enough(metadata):
             continue
@@ -334,6 +343,8 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
 
     namespace = settings.jenkins_workspace_namespace
     dry_run = settings.jenkins_workspace_cleanup_dry_run
+    max_deletions = settings.jenkins_workspace_cleanup_max_deletions_per_run
+    prefix = settings.jenkins_workspace_pvc_prefix.strip()
     pvs_deleted = 0
     pvcs_deleted = 0
     volumes_deleted = 0
@@ -345,10 +356,21 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
 
     summary: JenkinsWorkspaceCleanupSummary
     try:
+        if not namespace.strip():
+            raise ValueError("jenkins workspace cleanup namespace is empty")
+        if not prefix:
+            raise ValueError("jenkins workspace cleanup pvc prefix is empty")
+        if settings.jenkins_workspace_cleanup_min_age_hours < 1.0:
+            raise ValueError("jenkins workspace cleanup min age must be >= 1 hour")
+        if max_deletions < 1:
+            raise ValueError("jenkins workspace cleanup max deletions must be >= 1")
+
         active_claims = _active_workspace_claims()
         stale_pvs, all_pv_names = _workspace_pv_candidates(active_claims)
         stale_pvcs = _workspace_pvc_candidates(active_claims)
         removed_pv_names: set[str] = set()
+        stale_volumes = _workspace_longhorn_candidates(all_pv_names, removed_pv_names)
+        planned_total = len(stale_pvs) + len(stale_pvcs) + len(stale_volumes)
 
         if dry_run:
             logger.info(
@@ -360,8 +382,39 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                     "dry_run": True,
                     "planned_pvs": len(stale_pvs),
                     "planned_pvcs": len(stale_pvcs),
+                    "planned_volumes": len(stale_volumes),
+                    "max_deletions": max_deletions,
                 },
             )
+        elif planned_total > max_deletions:
+            failures += 1
+            logger.warning(
+                "jenkins workspace cleanup blocked by max deletions guard",
+                extra={
+                    "event": "jenkins_workspace_cleanup",
+                    "status": "guard_blocked",
+                    "namespace": namespace,
+                    "dry_run": False,
+                    "planned_total": planned_total,
+                    "max_deletions": max_deletions,
+                    "planned_pvs": len(stale_pvs),
+                    "planned_pvcs": len(stale_pvcs),
+                    "planned_volumes": len(stale_volumes),
+                },
+            )
+            summary = JenkinsWorkspaceCleanupSummary(
+                pvs_planned=len(stale_pvs),
+                pvcs_planned=len(stale_pvcs),
+                volumes_planned=len(stale_volumes),
+                pvs_deleted=0,
+                pvcs_deleted=0,
+                volumes_deleted=0,
+                skipped=skipped,
+                failures=failures,
+                dry_run=dry_run,
+            )
+            _record_metrics(summary)
+            return summary
 
         for pvc in stale_pvcs:
             claim_name = pvc.name
@@ -369,7 +422,6 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                 skipped += 1
                 continue
             if dry_run:
-                pvcs_deleted += 1
                 continue
             try:
                 delete_json(pvc.path)
@@ -387,8 +439,6 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                 skipped += 1
                 continue
             if dry_run:
-                pvs_deleted += 1
-                removed_pv_names.add(pv_name)
                 continue
             try:
                 delete_json(pv.path)
@@ -401,13 +451,13 @@ def cleanup_jenkins_workspace_storage() -> JenkinsWorkspaceCleanupSummary:
                     extra={"event": "jenkins_workspace_cleanup", "pv": pv_name, "detail": str(exc)},
                 )
 
+        # Recompute longhorn candidates using the updated removed PV list.
         stale_volumes = _workspace_longhorn_candidates(all_pv_names, removed_pv_names)
         for volume in stale_volumes:
             if not volume.name:
                 skipped += 1
                 continue
             if dry_run:
-                volumes_deleted += 1
                 continue
             try:
                 delete_json(volume.path)
