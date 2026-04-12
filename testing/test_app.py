@@ -64,6 +64,7 @@ def test_startup_registers_metis_watch(monkeypatch) -> None:
     assert any(name == "schedule.metis_sentinel_watch" for name, _cron in tasks)
     assert any(name == "schedule.metis_k3s_token_sync" for name, _cron in tasks)
     assert any(name == "schedule.platform_quality_suite_probe" for name, _cron in tasks)
+    assert any(name == "schedule.jenkins_workspace_cleanup" for name, _cron in tasks)
 
 
 def test_record_event_handles_exception(monkeypatch) -> None:
