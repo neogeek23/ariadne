@@ -25,6 +25,7 @@ from .services.mailu import mailu
 from .services.mailu_events import mailu_events
 from .services.nextcloud import nextcloud
 from .services.image_sweeper import image_sweeper
+from .services.jenkins_build_weather import collect_jenkins_build_weather
 from .services.jenkins_workspace_cleanup import cleanup_jenkins_workspace_storage
 from .services.metis import metis
 from .services.metis_token_sync import metis_token_sync
@@ -329,6 +330,11 @@ def _startup() -> None:
         lambda: platform_quality_probe.run(wait=True),
     )
     scheduler.add_task(
+        "schedule.jenkins_build_weather",
+        settings.jenkins_build_weather_cron,
+        collect_jenkins_build_weather,
+    )
+    scheduler.add_task(
         "schedule.jenkins_workspace_cleanup",
         settings.jenkins_workspace_cleanup_cron,
         cleanup_jenkins_workspace_storage,
@@ -388,6 +394,8 @@ def _startup() -> None:
             "metis_sentinel_watch_cron": settings.metis_sentinel_watch_cron,
             "metis_k3s_token_sync_cron": settings.metis_k3s_token_sync_cron,
             "platform_quality_suite_probe_cron": settings.platform_quality_suite_probe_cron,
+            "jenkins_build_weather_cron": settings.jenkins_build_weather_cron,
+            "jenkins_base_url": settings.jenkins_base_url,
             "jenkins_workspace_cleanup_cron": settings.jenkins_workspace_cleanup_cron,
             "jenkins_workspace_cleanup_dry_run": settings.jenkins_workspace_cleanup_dry_run,
             "jenkins_workspace_cleanup_max_deletions_per_run": settings.jenkins_workspace_cleanup_max_deletions_per_run,

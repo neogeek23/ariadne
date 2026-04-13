@@ -168,6 +168,10 @@ class Settings:
     platform_quality_probe_wait_timeout_sec: float
     platform_quality_probe_pushgateway_url: str
     platform_quality_probe_http_timeout_sec: int
+    jenkins_base_url: str
+    jenkins_api_user: str
+    jenkins_api_token: str
+    jenkins_api_timeout_sec: float
     jenkins_workspace_namespace: str
     jenkins_workspace_pvc_prefix: str
     jenkins_workspace_cleanup_min_age_hours: float
@@ -239,6 +243,7 @@ class Settings:
     metis_token_sync_vault_k8s_role: str
     metis_k3s_token_sync_cron: str
     platform_quality_suite_probe_cron: str
+    jenkins_build_weather_cron: str
     jenkins_workspace_cleanup_cron: str
 
     opensearch_url: str
@@ -466,6 +471,15 @@ class Settings:
         }
 
     @classmethod
+    def _jenkins_build_weather_config(cls) -> dict[str, Any]:
+        return {
+            "jenkins_base_url": _env("JENKINS_BASE_URL", "https://ci.bstein.dev").rstrip("/"),
+            "jenkins_api_user": _env("JENKINS_API_USER", ""),
+            "jenkins_api_token": _env("JENKINS_API_TOKEN", ""),
+            "jenkins_api_timeout_sec": _env_float("JENKINS_API_TIMEOUT_SEC", 10.0),
+        }
+
+    @classmethod
     def _jenkins_workspace_cleanup_config(cls) -> dict[str, Any]:
         return {
             "jenkins_workspace_namespace": _env("JENKINS_WORKSPACE_NAMESPACE", "jenkins"),
@@ -523,6 +537,10 @@ class Settings:
             "platform_quality_suite_probe_cron": _env(
                 "ARIADNE_SCHEDULE_PLATFORM_QUALITY_SUITE_PROBE",
                 "*/15 * * * *",
+            ),
+            "jenkins_build_weather_cron": _env(
+                "ARIADNE_SCHEDULE_JENKINS_BUILD_WEATHER",
+                "*/10 * * * *",
             ),
             "jenkins_workspace_cleanup_cron": _env(
                 "ARIADNE_SCHEDULE_JENKINS_WORKSPACE_CLEANUP",
@@ -588,6 +606,7 @@ class Settings:
         comms_cfg = cls._comms_config()
         image_cfg = cls._image_sweeper_config()
         platform_quality_probe_cfg = cls._platform_quality_probe_config()
+        jenkins_build_weather_cfg = cls._jenkins_build_weather_config()
         jenkins_workspace_cleanup_cfg = cls._jenkins_workspace_cleanup_config()
         vaultwarden_cfg = cls._vaultwarden_config()
         schedule_cfg = cls._schedule_config()
@@ -629,6 +648,7 @@ class Settings:
             **comms_cfg,
             **image_cfg,
             **platform_quality_probe_cfg,
+            **jenkins_build_weather_cfg,
             **jenkins_workspace_cleanup_cfg,
             **vaultwarden_cfg,
             **schedule_cfg,

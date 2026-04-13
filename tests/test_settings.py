@@ -25,3 +25,18 @@ def test_from_env_includes_metis_settings(monkeypatch) -> None:
     assert cfg.metis_watch_url == "http://metis.example/internal/sentinel/watch"
     assert cfg.metis_timeout_sec == 9.5
     assert cfg.metis_sentinel_watch_cron == "*/7 * * * *"
+
+
+def test_from_env_includes_jenkins_weather_settings(monkeypatch) -> None:
+    monkeypatch.setenv("JENKINS_BASE_URL", "https://ci.bstein.dev/")
+    monkeypatch.setenv("JENKINS_API_USER", "ariadne")
+    monkeypatch.setenv("JENKINS_API_TOKEN", "token")
+    monkeypatch.setenv("JENKINS_API_TIMEOUT_SEC", "8.5")
+    monkeypatch.setenv("ARIADNE_SCHEDULE_JENKINS_BUILD_WEATHER", "*/9 * * * *")
+
+    cfg = Settings.from_env()
+    assert cfg.jenkins_base_url == "https://ci.bstein.dev"
+    assert cfg.jenkins_api_user == "ariadne"
+    assert cfg.jenkins_api_token == "token"
+    assert cfg.jenkins_api_timeout_sec == 8.5
+    assert cfg.jenkins_build_weather_cron == "*/9 * * * *"
