@@ -1,0 +1,14 @@
+# relative_path<TAB>why_it_is_allowlisted_for_now
+ariadne/app.py	core application router/orchestration pending decomposition
+ariadne/manager/provisioning.py	provisioning workflow hub pending modular extraction
+ariadne/services/cluster_state.py	legacy cluster-state monolith pending split (tracked by branch scope)
+ariadne/services/comms.py	legacy comms monolith pending split by concern
+ariadne/services/firefly.py	firefly integration handlers pending endpoint split
+ariadne/services/nextcloud.py	nextcloud integration surface pending staged decomposition
+ariadne/services/vault.py	vault integration flow pending dedicated auth/storage modules
+ariadne/services/wger.py	wger integration flow pending endpoint-layer split
+ariadne/settings.py	configuration map pending domain-specific config modules
+tests/test_app.py	broad integration assertions pending test-suite decomposition
+tests/test_keycloak_admin.py	keycloak contract tests pending helper extraction
+tests/test_provisioning.py	provisioning matrix tests pending split by workflow phase
+tests/test_services.py	service integration matrix pending split by service domain

@@ -103,6 +103,7 @@ set -euo pipefail
 mkdir -p build
 python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
 python -m ruff check ariadne --select PLR
+python scripts/check_file_sizes.py --roots ariadne scripts tests --max-lines 500 --waivers scripts/loc_hygiene_waivers.tsv
 python -m slipcover \
   --json \
   --out "${COVERAGE_JSON}" \
