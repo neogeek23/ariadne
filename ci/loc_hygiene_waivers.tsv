@@ -1,0 +1,13 @@
+# relative_path<TAB>why_it_is_allowlisted_for_now
+ariadne/app.py	core application router/orchestration; scheduled split in ratchet/cluster-state-split
+ariadne/manager/provisioning.py	provisioning workflow hub pending modular extraction
+ariadne/services/firefly.py	firefly service handlers pending split by endpoint domain
+ariadne/services/jenkins_workspace_cleanup.py	workspace cleanup service pending refactor into strategy modules
+ariadne/services/nextcloud.py	nextcloud integration surface pending staged decomposition
+ariadne/services/vault.py	vault integration flow pending dedicated auth/storage modules
+ariadne/services/wger.py	wger integration flow pending endpoint-layer split
+ariadne/settings.py	configuration map pending domain-specific config modules
+testing/test_app.py	broad integration assertions pending test-suite decomposition
+testing/test_keycloak_admin.py	keycloak contract tests pending helper extraction
+testing/test_provisioning.py	provisioning matrix tests pending split by workflow phase
+testing/test_services.py	service integration matrix pending split by service domain
