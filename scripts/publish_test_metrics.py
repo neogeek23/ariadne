@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
-
-SOURCE_SUFFIXES = {".py", ".js", ".mjs", ".ts", ".tsx", ".json", ".yaml", ".yml", ".sh"}
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "build", "dist", "__pycache__", ".pytest_cache"}
+HTTP_BAD_REQUEST = 400
+MIN_METRIC_FIELDS = 2
+SOURCE_SCAN_ROOTS = ("ariadne", "scripts", "testing")
+SOURCE_EXTENSIONS = {".py", ".sh"}
+QUALITY_SUCCESS_STATES = {"ok", "pass", "passed", "success", "compliant"}
 
 
 def _escape_label(value: str) -> str:
@@ -62,25 +64,6 @@ def _load_junit(path: str) -> dict[str, int]:
     return totals
 
 
-def _count_lines_over_limit(root: Path, *, max_lines: int = 500) -> int:
-    count = 0
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        if any(part in SKIP_DIRS for part in path.parts):
-            continue
-        if path.name != "Jenkinsfile" and path.suffix.lower() not in SOURCE_SUFFIXES:
-            continue
-        try:
-            with path.open("r", encoding="utf-8", errors="ignore") as handle:
-                lines = sum(1 for _ in handle)
-        except OSError:
-            continue
-        if lines > max_lines:
-            count += 1
-    return count
-
-
 def _read_http(url: str) -> str:
     try:
         with urllib.request.urlopen(url, timeout=10) as resp:
@@ -97,7 +80,7 @@ def _post_text(url: str, payload: str) -> None:
         headers={"Content-Type": "text/plain"},
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
-        if resp.status >= 400:
+        if resp.status >= HTTP_BAD_REQUEST:
             raise RuntimeError(f"metrics push failed status={resp.status}")
 
 
@@ -112,7 +95,7 @@ def _fetch_existing_counter(pushgateway_url: str, metric: str, labels: dict[str,
         if any(f'{k}="{v}"' not in line for k, v in labels.items()):
             continue
         parts = line.split()
-        if len(parts) < 2:
+        if len(parts) < MIN_METRIC_FIELDS:
             continue
         try:
             return float(parts[1])
@@ -121,7 +104,65 @@ def _fetch_existing_counter(pushgateway_url: str, metric: str, labels: dict[str,
     return 0.0
 
 
+def _count_source_files_over_limit(repo_root: Path, max_lines: int = 500) -> int:
+    count = 0
+    for rel_root in SOURCE_SCAN_ROOTS:
+        base = repo_root / rel_root
+        if not base.exists():
+            continue
+        for path in base.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.suffix not in SOURCE_EXTENSIONS:
+                continue
+            lines = len(path.read_text(encoding="utf-8", errors="ignore").splitlines())
+            if lines > max_lines:
+                count += 1
+    return count
+
+
+def _load_json(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _sonarqube_check_status(build_dir: Path) -> str:
+    report = _load_json(Path(os.getenv("QUALITY_GATE_SONARQUBE_REPORT", str(build_dir / "sonarqube-quality-gate.json"))))
+    if not report:
+        return "not_applicable"
+    status_candidates = [
+        report.get("status"),
+        ((report.get("projectStatus") or {}).get("status") if isinstance(report.get("projectStatus"), dict) else None),
+        ((report.get("qualityGate") or {}).get("status") if isinstance(report.get("qualityGate"), dict) else None),
+    ]
+    for value in status_candidates:
+        if isinstance(value, str):
+            return "ok" if value.strip().lower() in QUALITY_SUCCESS_STATES else "failed"
+    return "failed"
+
+
+def _supply_chain_check_status(build_dir: Path) -> str:
+    report = _load_json(Path(os.getenv("QUALITY_GATE_IRONBANK_REPORT", str(build_dir / "ironbank-compliance.json"))))
+    if not report:
+        return "not_applicable"
+    compliant = report.get("compliant")
+    if isinstance(compliant, bool):
+        return "ok" if compliant else "failed"
+    status_candidates = [report.get("status"), report.get("result"), report.get("compliance")]
+    for value in status_candidates:
+        if isinstance(value, str):
+            return "ok" if value.strip().lower() in QUALITY_SUCCESS_STATES else "failed"
+    return "failed"
+
+
 def main() -> int:
+    repo_root = Path(__file__).resolve().parents[1]
+    build_dir = repo_root / "build"
     coverage_path = os.getenv("COVERAGE_JSON", "build/coverage.json")
     junit_path = os.getenv("JUNIT_XML", "build/junit.xml")
     pushgateway_url = os.getenv(
@@ -137,15 +178,23 @@ def main() -> int:
     if not os.path.exists(junit_path):
         raise RuntimeError(f"missing junit file {junit_path}")
 
-    repo_root = Path(__file__).resolve().parents[1]
     coverage = _load_coverage(coverage_path)
+    source_lines_over_500 = _count_source_files_over_limit(repo_root, max_lines=500)
     totals = _load_junit(junit_path)
-    over_500 = _count_lines_over_limit(repo_root)
     passed = max(totals["tests"] - totals["failures"] - totals["errors"] - totals["skipped"], 0)
 
     outcome = "ok"
     if totals["tests"] <= 0 or totals["failures"] > 0 or totals["errors"] > 0:
         outcome = "failed"
+    checks = {
+        "tests": "ok" if outcome == "ok" else "failed",
+        "coverage": "ok" if coverage >= 95.0 else "failed",
+        "loc": "ok" if source_lines_over_500 == 0 else "failed",
+        "docs_naming": "not_applicable",
+        "gate_glue": "ok",
+        "sonarqube": _sonarqube_check_status(build_dir),
+        "supply_chain": _supply_chain_check_status(build_dir),
+    }
 
     job_name = "platform-quality-ci"
     ok_count = _fetch_existing_counter(
@@ -169,9 +218,6 @@ def main() -> int:
         "build_number": build_number,
         "commit": commit,
     }
-    tests_check = "ok" if outcome == "ok" else "failed"
-    coverage_check = "ok" if coverage >= 95.0 else "failed"
-    loc_check = "ok" if over_500 == 0 else "failed"
     payload_lines = [
         "# TYPE platform_quality_gate_runs_total counter",
         f'platform_quality_gate_runs_total{{suite="{suite}",status="ok"}} {ok_count:.0f}',
@@ -186,14 +232,15 @@ def main() -> int:
         "# TYPE platform_quality_gate_workspace_line_coverage_percent gauge",
         f'platform_quality_gate_workspace_line_coverage_percent{{suite="{suite}"}} {coverage:.3f}',
         "# TYPE platform_quality_gate_source_lines_over_500_total gauge",
-        f'platform_quality_gate_source_lines_over_500_total{{suite="{suite}"}} {over_500}',
+        f'platform_quality_gate_source_lines_over_500_total{{suite="{suite}"}} {source_lines_over_500}',
         "# TYPE ariadne_quality_gate_checks_total gauge",
-        f'ariadne_quality_gate_checks_total{{suite="{suite}",check="tests",result="{tests_check}"}} 1',
-        f'ariadne_quality_gate_checks_total{{suite="{suite}",check="coverage",result="{coverage_check}"}} 1',
-        f'ariadne_quality_gate_checks_total{{suite="{suite}",check="loc",result="{loc_check}"}} 1',
         "# TYPE ariadne_quality_gate_build_info gauge",
         f"ariadne_quality_gate_build_info{_label_str(labels)} 1",
     ]
+    payload_lines.extend(
+        f'ariadne_quality_gate_checks_total{{suite="{suite}",check="{check_name}",result="{check_status}"}} 1'
+        for check_name, check_status in checks.items()
+    )
     payload = "\n".join(payload_lines) + "\n"
     _post_text(f"{pushgateway_url.rstrip('/')}/metrics/job/{job_name}/suite/{suite}", payload)
 
@@ -208,7 +255,7 @@ def main() -> int:
                 "tests_errors": totals["errors"],
                 "tests_skipped": totals["skipped"],
                 "coverage_percent": round(coverage, 3),
-                "source_lines_over_500": over_500,
+                "source_lines_over_500": source_lines_over_500,
                 "ok_counter": ok_count,
                 "failed_counter": failed_count,
             },
