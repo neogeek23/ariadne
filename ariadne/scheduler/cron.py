@@ -43,6 +43,7 @@ class CronScheduler:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        self._hydrate_schedule_metrics()
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._run_loop, name="ariadne-scheduler", daemon=True)
         self._thread.start()
@@ -84,6 +85,40 @@ class CronScheduler:
                     None,
                 )
             time.sleep(self._tick_sec)
+
+    def _hydrate_schedule_metrics(self) -> None:
+        try:
+            states = self._storage.list_schedule_states()
+        except AttributeError:
+            return
+        except Exception as exc:
+            self._logger.warning(
+                "schedule metric hydration failed",
+                extra={"event": "schedule_hydration_error", "detail": str(exc)},
+            )
+            return
+
+        known_tasks = set(self._tasks)
+        for state in states:
+            if state.task_name not in known_tasks:
+                continue
+            last_finished = state.last_finished_at or state.last_started_at
+            last_success = last_finished if state.last_status == "ok" else None
+            if state.last_status == "ok":
+                ok: bool | None = True
+            elif state.last_status == "error":
+                ok = False
+            else:
+                ok = None
+            record_schedule_state(
+                state.task_name,
+                state.last_started_at.timestamp() if state.last_started_at else None,
+                last_success.timestamp() if last_success else None,
+                self._next_run.get(state.task_name).timestamp()
+                if self._next_run.get(state.task_name)
+                else None,
+                ok,
+            )
 
     def _execute_task(self, task: CronTask) -> None:
         started = datetime.now(timezone.utc)

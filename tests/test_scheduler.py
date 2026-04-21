@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import time
 
+from ariadne.db.storage import ScheduleState
 from ariadne.scheduler.cron import CronScheduler, CronTask
 
 
@@ -21,6 +22,9 @@ class DummyStorage:
 
     def record_event(self, *args, **kwargs):
         self.events.append((args, kwargs))
+
+    def list_schedule_states(self):
+        return []
 
 
 def test_execute_task_records_failure() -> None:
@@ -85,6 +89,45 @@ def test_scheduler_start_skips_when_running() -> None:
     scheduler._thread = DummyThread()
     scheduler.start()
     assert scheduler._thread.started is False
+
+
+def test_scheduler_start_hydrates_persisted_schedule_metrics(monkeypatch) -> None:
+    class HydratingStorage(DummyStorage):
+        def list_schedule_states(self):
+            finished = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+            return [
+                ScheduleState(
+                    task_name="nightly",
+                    cron_expr="30 4 * * *",
+                    last_started_at=finished,
+                    last_finished_at=finished,
+                    last_status="ok",
+                    last_error=None,
+                    last_duration_ms=100,
+                    next_run_at=None,
+                ),
+                ScheduleState(
+                    task_name="unknown",
+                    cron_expr="* * * * *",
+                    last_started_at=finished,
+                    last_finished_at=finished,
+                    last_status="ok",
+                    last_error=None,
+                    last_duration_ms=100,
+                    next_run_at=None,
+                ),
+            ]
+
+    recorded = []
+    monkeypatch.setattr("ariadne.scheduler.cron.record_schedule_state", lambda *args: recorded.append(args))
+
+    scheduler = CronScheduler(HydratingStorage(), tick_sec=0.01)
+    scheduler.add_task("nightly", "30 4 * * *", lambda: None)
+    scheduler.start()
+    scheduler.stop()
+
+    assert any(item[0] == "nightly" and item[4] is True for item in recorded)
+    assert not any(item[0] == "unknown" for item in recorded)
 
 
 def test_compute_next_handles_naive_timestamp() -> None:

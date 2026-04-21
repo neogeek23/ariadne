@@ -264,6 +264,36 @@ class Storage:
             ),
         )
 
+    def list_schedule_states(self) -> list[ScheduleState]:
+        """Return persisted scheduler state so metrics survive process restarts."""
+
+        rows = self._db.fetchall(
+            """
+            SELECT task_name, cron_expr, last_started_at, last_finished_at, last_status,
+                   last_error, last_duration_ms, next_run_at
+            FROM ariadne_schedule_state
+            """
+        )
+        states: list[ScheduleState] = []
+        for row in rows:
+            task_name = row.get("task_name")
+            cron_expr = row.get("cron_expr")
+            if not isinstance(task_name, str) or not isinstance(cron_expr, str):
+                continue
+            states.append(
+                ScheduleState(
+                    task_name=task_name,
+                    cron_expr=cron_expr,
+                    last_started_at=row.get("last_started_at"),
+                    last_finished_at=row.get("last_finished_at"),
+                    last_status=row.get("last_status"),
+                    last_error=row.get("last_error"),
+                    last_duration_ms=row.get("last_duration_ms"),
+                    next_run_at=row.get("next_run_at"),
+                )
+            )
+        return states
+
     def record_cluster_state(self, snapshot: dict[str, Any]) -> None:
         payload = json.dumps(snapshot, ensure_ascii=True)
         self._db.execute(

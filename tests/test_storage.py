@@ -345,6 +345,31 @@ def test_update_schedule_state_executes() -> None:
     assert db.executed
 
 
+def test_list_schedule_states_returns_valid_rows() -> None:
+    db = DummyDB()
+    now = datetime.now()
+    db.rows = [
+        {
+            "task_name": "schedule.nightly",
+            "cron_expr": "30 4 * * *",
+            "last_started_at": now,
+            "last_finished_at": now,
+            "last_status": "ok",
+            "last_error": None,
+            "last_duration_ms": 10,
+            "next_run_at": None,
+        },
+        {"task_name": None, "cron_expr": "bad"},
+    ]
+    storage = Storage(db)
+
+    states = storage.list_schedule_states()
+
+    assert len(states) == 1
+    assert states[0].task_name == "schedule.nightly"
+    assert states[0].last_status == "ok"
+
+
 def test_record_cluster_state_executes() -> None:
     db = DummyDB()
     storage = Storage(db)
