@@ -35,3 +35,15 @@ def test_clean_finished_pods_handles_failure(monkeypatch) -> None:
 
     summary = pod_cleaner.clean_finished_pods()
     assert summary.failures == 2
+
+
+def test_clean_finished_pods_skips_missing_identifiers(monkeypatch) -> None:
+    def fake_get_json(_path: str):
+        return {"items": [{"metadata": {"namespace": "ns"}}, {"metadata": {"name": "pod"}}, {"metadata": "bad"}]}
+
+    monkeypatch.setattr(pod_cleaner, "get_json", fake_get_json)
+    monkeypatch.setattr(pod_cleaner, "delete_json", lambda _path: None)
+
+    summary = pod_cleaner.clean_finished_pods()
+    assert summary.skipped == 6
+    assert summary.deleted == 0
