@@ -239,10 +239,7 @@ def _node_pods_top(node_pods: list[dict[str, Any]], limit: int = 5) -> list[dict
     return output
 
 
-def _record_pending_pod(
-    pending_oldest: list[dict[str, Any]],
-    info: dict[str, Any],
-) -> bool:
+def _record_pending_pod(pending_oldest: list[dict[str, Any]], info: dict[str, Any]) -> bool:
     age_hours = info.get("age_hours")
     if age_hours is None:
         return False
@@ -250,10 +247,7 @@ def _record_pending_pod(
     return age_hours >= _PENDING_15M_HOURS
 
 
-def _update_pod_issue(
-    pod: dict[str, Any],
-    acc: dict[str, Any],
-) -> None:
+def _update_pod_issue(pod: dict[str, Any], acc: dict[str, Any]) -> None:
     metadata = pod.get("metadata") if isinstance(pod.get("metadata"), dict) else {}
     status = pod.get("status") if isinstance(pod.get("status"), dict) else {}
     spec = pod.get("spec") if isinstance(pod.get("spec"), dict) else {}
