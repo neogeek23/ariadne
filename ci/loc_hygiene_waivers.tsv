@@ -1,5 +1,1 @@
 # path	reason
-tests/test_provisioning.py	test module split planned; broad provisioning coverage retained meanwhile
-tests/test_services.py	test module split planned; broad service contract coverage retained meanwhile
-tests/test_app.py	test module split planned; API coverage retained meanwhile
-tests/test_keycloak_admin.py	test module split planned; identity admin coverage retained meanwhile
