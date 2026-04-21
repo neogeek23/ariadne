@@ -113,10 +113,7 @@ class _ProvisioningTaskMixin:
         detail_lower = detail.lower()
         match = re.match(r"^http\s+(\d{3})", detail_lower)
         if match:
-            try:
-                code = int(match.group(1))
-            except ValueError:
-                code = 0
+            code = int(match.group(1))
             if code in _RETRYABLE_HTTP_CODES:
                 return True
         return any(token in detail_lower for token in _RETRYABLE_TOKENS)
