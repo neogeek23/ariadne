@@ -1,5 +1,4 @@
 # path	reason
-ariadne/services/cluster_state.py	split planned; service orchestration decomposition tracked in hygiene backlog
 tests/test_provisioning.py	test module split planned; broad provisioning coverage retained meanwhile
 tests/test_services.py	test module split planned; broad service contract coverage retained meanwhile
 tests/test_app.py	test module split planned; API coverage retained meanwhile
