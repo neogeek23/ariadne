@@ -81,6 +81,9 @@ spec:
     JUNIT_XML = 'build/junit.xml'
     SUITE_NAME = 'ariadne'
     PUSHGATEWAY_URL = 'http://platform-quality-gateway.monitoring.svc.cluster.local:9091'
+    SONARQUBE_HOST_URL = 'http://sonarqube.quality.svc.cluster.local:9000'
+    SONARQUBE_PROJECT_KEY = 'ariadne'
+    SONARQUBE_TOKEN = credentials('sonarqube-token')
     QUALITY_GATE_SONARQUBE_REPORT = 'build/sonarqube-quality-gate.json'
     QUALITY_GATE_IRONBANK_REPORT = 'build/ironbank-compliance.json'
     BUILDKIT_IMAGE = 'registry.bstein.dev/bstein/buildkit:buildx-stable-1'
