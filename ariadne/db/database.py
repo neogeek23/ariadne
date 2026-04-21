@@ -25,6 +25,8 @@ class DatabaseConfig:
 
 
 class Database:
+    """Small Postgres wrapper with migration and query helpers."""
+
     def __init__(self, dsn: str, config: DatabaseConfig | None = None) -> None:
         if not dsn:
             raise RuntimeError("database URL is required")

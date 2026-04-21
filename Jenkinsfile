@@ -86,6 +86,7 @@ spec:
   }
   options {
     disableConcurrentBuilds()
+    buildDiscarder(logRotator(daysToKeepStr: '30', numToKeepStr: '200', artifactDaysToKeepStr: '30', artifactNumToKeepStr: '120'))
   }
   triggers {
     pollSCM('H/2 * * * *')

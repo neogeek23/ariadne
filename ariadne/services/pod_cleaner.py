@@ -28,6 +28,8 @@ def _delete_pod(namespace: str, name: str) -> None:
 
 
 def clean_finished_pods() -> PodCleanerSummary:
+    """Delete succeeded and failed pods across namespaces."""
+
     deleted = 0
     skipped = 0
     failures = 0

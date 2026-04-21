@@ -19,6 +19,8 @@ class AuthContext:
 
 
 class KeycloakOIDC:
+    """Validate Keycloak-issued OIDC tokens and return trusted claims."""
+
     def __init__(self, jwks_url: str, issuer: str, client_id: str) -> None:
         self._jwks_url = jwks_url
         self._issuer = issuer
@@ -97,6 +99,8 @@ class KeycloakOIDC:
 
 
 class Authenticator:
+    """Translate bearer tokens into Ariadne authorization context."""
+
     def __init__(self) -> None:
         self._oidc = KeycloakOIDC(settings.keycloak_jwks_url, settings.keycloak_issuer, settings.keycloak_client_id)
 

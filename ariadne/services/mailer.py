@@ -19,6 +19,8 @@ class SentEmail:
 
 
 class Mailer:
+    """Send onboarding and notification email through configured SMTP."""
+
     def __init__(self) -> None:
         self._host = settings.smtp_host
         self._port = settings.smtp_port

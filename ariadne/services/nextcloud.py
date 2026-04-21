@@ -106,6 +106,8 @@ class MailSyncCounters:
 
 
 class NextcloudService:
+    """Synchronize user mail configuration inside the Nextcloud pod."""
+
     def __init__(self) -> None:
         self._executor = PodExecutor(
             settings.nextcloud_namespace,

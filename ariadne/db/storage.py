@@ -62,6 +62,8 @@ class ScheduleState:
 
 
 class Storage:
+    """Persist Ariadne access requests, task state, and audit data."""
+
     def __init__(self, db: Database, portal_db: Database | None = None) -> None:
         self._db = db
         self._portal_db = portal_db or db

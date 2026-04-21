@@ -24,6 +24,8 @@ HTTP_NOT_FOUND = 404
 
 
 def parse_size(value: str) -> int:
+    """Convert OpenSearch CAT index size text into bytes."""
+
     if not value:
         return 0
     text = value.strip().lower()
@@ -65,6 +67,8 @@ def _delete_index(client: httpx.Client, index: str) -> None:
 
 
 def prune_indices() -> OpensearchPruneSummary:
+    """Delete old OpenSearch indices until usage is under the configured limit."""
+
     patterns = [p.strip() for p in settings.opensearch_index_patterns.split(",") if p.strip()]
     if not patterns:
         return OpensearchPruneSummary(0, 0, 0, detail="no patterns configured")

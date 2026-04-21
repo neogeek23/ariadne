@@ -33,6 +33,8 @@ class VaultwardenLookup:
 
 
 class VaultwardenService:
+    """Invite eligible users to Vaultwarden through the admin interface."""
+
     def __init__(self) -> None:
         self._admin_lock = threading.Lock()
         self._admin_client: httpx.Client | None = None

@@ -88,6 +88,8 @@ def _needs_rename_display(display: str | None) -> bool:
 
 
 class CommsService:
+    """Maintain Matrix/MAS guest naming and pruning hygiene."""
+
     def __init__(
         self,
         client_factory: type[httpx.Client] = httpx.Client,

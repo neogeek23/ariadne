@@ -9,6 +9,8 @@ from ..settings import settings
 
 
 class KeycloakAdminClient:
+    """Call the Keycloak admin API for user, group, and attribute updates."""
+
     def __init__(self) -> None:
         self._token: str = ""
         self._expires_at: float = 0.0

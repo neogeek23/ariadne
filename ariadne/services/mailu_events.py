@@ -54,6 +54,8 @@ def _event_context(payload: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class MailuEventRunner:
+    """Debounce Keycloak events into Mailu synchronization runs."""
+
     def __init__(
         self,
         min_interval_sec: float,

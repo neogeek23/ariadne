@@ -3521,6 +3521,8 @@ def _build_attention_ranked(
 
 
 def collect_cluster_state() -> tuple[dict[str, Any], ClusterStateSummary]:
+    """Collect Kubernetes, Flux, Longhorn, and metric context into one snapshot."""
+
     errors: list[str] = []
     collected_at = datetime.now(timezone.utc)
 
@@ -3693,6 +3695,8 @@ def collect_cluster_state() -> tuple[dict[str, Any], ClusterStateSummary]:
 
 
 def run_cluster_state(storage: Storage) -> ClusterStateSummary:
+    """Collect cluster state, persist it, and prune old stored snapshots."""
+
     snapshot, summary = collect_cluster_state()
     try:
         storage.record_cluster_state(snapshot)

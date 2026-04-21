@@ -22,6 +22,8 @@ class CronTask:
 
 
 class CronScheduler:
+    """Run named cron tasks while recording schedule state and outcomes."""
+
     def __init__(self, storage: Storage, tick_sec: float = 5.0) -> None:
         self._storage = storage
         self._tick_sec = tick_sec

@@ -303,6 +303,8 @@ path "kv/data/atlas/shared/*" {
 
 
 class VaultClient:
+    """Minimal HTTP client for Vault API requests."""
+
     def __init__(self, base_url: str, token: str | None = None) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = token
@@ -321,6 +323,8 @@ class VaultClient:
 
 
 class VaultService:
+    """Ensure Vault is initialized, unsealed, and configured for Atlas access."""
+
     def __init__(self) -> None:
         self._token: str | None = None
 

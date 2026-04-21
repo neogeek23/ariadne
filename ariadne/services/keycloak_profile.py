@@ -29,6 +29,8 @@ def _profile_complete(user: dict[str, Any]) -> bool:
 
 
 def run_profile_sync() -> ProfileSyncSummary:
+    """Clear completed Keycloak profile actions once required fields exist."""
+
     if not keycloak_admin.ready():
         summary = ProfileSyncSummary(0, 0, 0, 1, detail="keycloak admin not configured")
         logger.info(
