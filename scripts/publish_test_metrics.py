@@ -302,6 +302,8 @@ def main() -> int:
         f'platform_quality_gate_workspace_line_coverage_percent{{suite="{suite}"}} {coverage:.3f}',
         "# TYPE platform_quality_gate_source_lines_over_500_total gauge",
         f'platform_quality_gate_source_lines_over_500_total{{suite="{suite}"}} {source_lines_over_500}',
+        "# TYPE platform_quality_gate_build_info gauge",
+        f"platform_quality_gate_build_info{_label_str(labels)} 1",
         "# TYPE ariadne_quality_gate_checks_total gauge",
         "# TYPE platform_quality_gate_test_case_result gauge",
         "# TYPE ariadne_quality_gate_build_info gauge",
