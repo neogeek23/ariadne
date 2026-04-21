@@ -38,12 +38,7 @@ def _pvc_top(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return output
 
 
-def _namespace_context(
-    namespace_pods: list[dict[str, Any]],
-    namespace_nodes: list[dict[str, Any]],
-    namespace_capacity: list[dict[str, Any]],
-    namespace_baseline: dict[str, dict[str, dict[str, float]]],
-) -> list[dict[str, Any]]:
+def _namespace_context(namespace_pods: list[dict[str, Any]], namespace_nodes: list[dict[str, Any]], namespace_capacity: list[dict[str, Any]], namespace_baseline: dict[str, dict[str, dict[str, float]]]) -> list[dict[str, Any]]:
     node_map = {entry.get("namespace"): entry for entry in namespace_nodes if isinstance(entry, dict)}
     cap_map = {entry.get("namespace"): entry for entry in namespace_capacity if isinstance(entry, dict)}
     output: list[dict[str, Any]] = []
@@ -152,11 +147,7 @@ def _node_workload_map(workloads: list[dict[str, Any]]) -> dict[str, dict[str, i
     return mapping
 
 
-def _node_workloads_top(
-    workload_map: dict[str, dict[str, int]],
-    limit_nodes: int = _NODE_WORKLOAD_LIMIT,
-    limit_workloads: int = _NODE_WORKLOAD_TOP,
-) -> list[dict[str, Any]]:
+def _node_workloads_top(workload_map: dict[str, dict[str, int]], limit_nodes: int = _NODE_WORKLOAD_LIMIT, limit_workloads: int = _NODE_WORKLOAD_TOP) -> list[dict[str, Any]]:
     output: list[dict[str, Any]] = []
     for node, workloads in workload_map.items():
         if not isinstance(node, str) or not node or not isinstance(workloads, dict):
@@ -240,11 +231,7 @@ def _build_lexicon() -> dict[str, Any]:
     return {"terms": terms, "aliases": aliases}
 
 
-def _top_named_entries(
-    entries: list[dict[str, Any]],
-    name_key: str,
-    limit: int,
-) -> list[dict[str, Any]]:
+def _top_named_entries(entries: list[dict[str, Any]], name_key: str, limit: int) -> list[dict[str, Any]]:
     output: list[dict[str, Any]] = []
     for entry in entries or []:
         if not isinstance(entry, dict):
@@ -295,10 +282,7 @@ def _cross_node_metric_top(metrics: dict[str, Any], node_context: list[dict[str,
     return output
 
 
-def _cross_namespace_metric_top(
-    metrics: dict[str, Any],
-    namespace_context: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+def _cross_namespace_metric_top(metrics: dict[str, Any], namespace_context: list[dict[str, Any]]) -> list[dict[str, Any]]:
     top = metrics.get("namespace_top") if isinstance(metrics.get("namespace_top"), dict) else {}
     namespace_map = {
         entry.get("namespace"): entry
@@ -331,12 +315,7 @@ def _cross_namespace_metric_top(
     return output
 
 
-def _build_cross_stats(
-    metrics: dict[str, Any],
-    node_context: list[dict[str, Any]],
-    namespace_context: list[dict[str, Any]],
-    workloads: list[dict[str, Any]],
-) -> dict[str, Any]:
+def _build_cross_stats(metrics: dict[str, Any], node_context: list[dict[str, Any]], namespace_context: list[dict[str, Any]], workloads: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "node_metric_top": _cross_node_metric_top(metrics, node_context),
         "namespace_metric_top": _cross_namespace_metric_top(metrics, namespace_context),
@@ -345,12 +324,7 @@ def _build_cross_stats(
     }
 
 
-def _node_context(
-    node_details: list[dict[str, Any]],
-    node_load: list[dict[str, Any]],
-    node_baseline: dict[str, dict[str, dict[str, float]]],
-    node_workloads: dict[str, dict[str, int]],
-) -> list[dict[str, Any]]:
+def _node_context(node_details: list[dict[str, Any]], node_load: list[dict[str, Any]], node_baseline: dict[str, dict[str, dict[str, float]]], node_workloads: dict[str, dict[str, int]]) -> list[dict[str, Any]]:
     load_map = {entry.get("node"): entry for entry in node_load if isinstance(entry, dict)}
     output: list[dict[str, Any]] = []
     for entry in node_details:
