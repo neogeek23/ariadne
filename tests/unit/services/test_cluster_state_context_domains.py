@@ -206,3 +206,33 @@ def test_health_anomaly_signal_profile_and_attention_domains() -> None:
     ranked = attention._build_attention_ranked(metrics, node_context, pod_issues, workloads_health)
     assert ranked[0]["score"] > 0
     assert attention._node_attention_score(node_context[0])[0] > 0
+
+
+def test_profile_builders_filter_bad_nodes_and_workload_nodes() -> None:
+    node_profiles = profiles._node_profiles(
+        [
+            None,
+            {"node": ""},
+            {"node": 123},
+            {"node": "titan-2", "load_index": 1.0},
+            {"node": "titan-1", "load_index": 2.0},
+        ],
+        [{"node": "titan-1", "pods_total": 3, "pods_running": 2}],
+        {"titan-1": {"apps/api": 2, "apps/worker": 1}},
+    )
+
+    assert [profile["node"] for profile in node_profiles] == ["titan-1", "titan-2"]
+    assert node_profiles[0]["pods_total"] == 3
+    assert node_profiles[0]["workloads_top"] == [("apps/api", 2), ("apps/worker", 1)]
+    assert node_profiles[1]["namespaces_top"] == []
+
+    workload_profiles = profiles._workload_profiles(
+        [
+            None,
+            {"namespace": "apps", "workload": "api", "pods_total": 2, "nodes": {"titan-2": 1, "titan-1": 2}},
+            {"namespace": "apps", "workload": "bad", "pods_total": 1, "nodes": "not-a-map"},
+        ]
+    )
+
+    assert workload_profiles[0]["nodes_top"] == [("titan-1", 2), ("titan-2", 1)]
+    assert workload_profiles[1]["nodes_top"] == []

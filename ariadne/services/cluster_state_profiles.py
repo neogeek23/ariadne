@@ -4,11 +4,11 @@ from typing import Any
 
 from .cluster_state_contract import *
 
-def _node_profiles(
-    node_context: list[dict[str, Any]],
-    node_pods: list[dict[str, Any]],
-    node_workloads: dict[str, dict[str, int]],
-) -> list[dict[str, Any]]:
+ProfileRows = list[dict[str, Any]]
+NodeWorkloadMap = dict[str, dict[str, int]]
+
+
+def _node_profiles(node_context: ProfileRows, node_pods: ProfileRows, node_workloads: NodeWorkloadMap) -> ProfileRows:
     pod_map = {entry.get("node"): entry for entry in node_pods if isinstance(entry, dict)}
     workload_map = node_workloads or {}
     profiles: list[dict[str, Any]] = []
@@ -74,7 +74,7 @@ def _workload_profiles(workloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
     output: list[dict[str, Any]] = []
     for entry in entries[:_PROFILE_LIMIT]:
-        nodes = entry.get("nodes") if isinstance(entry.get("nodes"), dict) else {}
+        nodes = entry.get("nodes")
         nodes_top = (
             sorted(nodes.items(), key=lambda item: (-item[1], item[0]))[:3]
             if isinstance(nodes, dict)
@@ -94,13 +94,7 @@ def _workload_profiles(workloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return output
 
 
-def _build_profiles(
-    node_context: list[dict[str, Any]],
-    namespace_context: list[dict[str, Any]],
-    node_pods: list[dict[str, Any]],
-    workloads: list[dict[str, Any]],
-    node_workloads: dict[str, dict[str, int]],
-) -> dict[str, Any]:
+def _build_profiles(node_context: ProfileRows, namespace_context: ProfileRows, node_pods: ProfileRows, workloads: ProfileRows, node_workloads: NodeWorkloadMap) -> dict[str, Any]:
     return {
         "nodes": _node_profiles(node_context, node_pods, node_workloads),
         "namespaces": _namespace_profiles(namespace_context),
