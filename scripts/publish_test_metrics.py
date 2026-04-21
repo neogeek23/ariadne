@@ -204,11 +204,31 @@ def _supply_chain_check_status(build_dir: Path) -> str:
     return "failed"
 
 
+def _resolve_artifact_paths(repo_root: Path) -> tuple[Path, Path]:
+    """Find coverage and JUnit artifacts even when a test runner uses fallback names."""
+
+    coverage_path = Path(os.getenv("COVERAGE_JSON", "build/coverage.json"))
+    junit_path = Path(os.getenv("JUNIT_XML", "build/junit.xml"))
+    if not coverage_path.exists():
+        for candidate in (
+            repo_root / "build" / "coverage.json",
+            repo_root / "build" / "coverage-summary.json",
+            repo_root / "build" / "coverage" / "coverage-summary.json",
+        ):
+            if candidate.exists():
+                coverage_path = candidate
+                break
+    if not junit_path.exists():
+        junit_candidates = sorted((repo_root / "build").glob("junit*.xml"))
+        if junit_candidates:
+            junit_path = junit_candidates[0]
+    return coverage_path, junit_path
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     build_dir = repo_root / "build"
-    coverage_path = os.getenv("COVERAGE_JSON", "build/coverage.json")
-    junit_path = os.getenv("JUNIT_XML", "build/junit.xml")
+    coverage_path, junit_path = _resolve_artifact_paths(repo_root)
     pushgateway_url = os.getenv(
         "PUSHGATEWAY_URL", "http://platform-quality-gateway.monitoring.svc.cluster.local:9091"
     ).strip()
@@ -217,16 +237,19 @@ def main() -> int:
     build_number = os.getenv("BUILD_NUMBER", "")
     commit = os.getenv("GIT_COMMIT", "")
 
+    print(f"[metrics] coverage_path={coverage_path} exists={coverage_path.exists()}")
+    print(f"[metrics] junit_path={junit_path} exists={junit_path.exists()}")
+
     coverage = 0.0
-    if os.path.exists(coverage_path):
-        coverage = _load_coverage(coverage_path)
+    if coverage_path.exists():
+        coverage = _load_coverage(str(coverage_path))
     docs_gate_rc = _load_gate_rc(Path(os.getenv("QUALITY_GATE_DOCS_RC_PATH", str(build_dir / "docs-naming.rc"))))
     source_lines_over_500 = _count_source_files_over_limit(repo_root, max_lines=500)
     totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
     test_cases: list[tuple[str, str]] = []
-    if os.path.exists(junit_path):
-        totals = _load_junit(junit_path)
-        test_cases = _load_junit_cases(junit_path)
+    if junit_path.exists():
+        totals = _load_junit(str(junit_path))
+        test_cases = _load_junit_cases(str(junit_path))
     passed = max(totals["tests"] - totals["failures"] - totals["errors"] - totals["skipped"], 0)
 
     outcome = "ok"
@@ -284,10 +307,15 @@ def main() -> int:
         "# TYPE ariadne_quality_gate_build_info gauge",
         f"ariadne_quality_gate_build_info{_label_str(labels)} 1",
     ]
-    payload_lines.extend(
-        f'platform_quality_gate_test_case_result{{suite="{suite}",test="{_escape_label(test_name)}",status="{_escape_label(test_status)}"}} 1'
-        for test_name, test_status in test_cases
-    )
+    if test_cases:
+        payload_lines.extend(
+            f'platform_quality_gate_test_case_result{{suite="{suite}",test="{_escape_label(test_name)}",status="{_escape_label(test_status)}"}} 1'
+            for test_name, test_status in test_cases
+        )
+    else:
+        payload_lines.append(
+            f'platform_quality_gate_test_case_result{{suite="{suite}",test="__no_test_cases__",status="skipped"}} 1'
+        )
     payload_lines.extend(
         f'ariadne_quality_gate_checks_total{{suite="{suite}",check="{check_name}",result="{check_status}"}} 1'
         for check_name, check_status in checks.items()

@@ -57,11 +57,17 @@ class KeycloakOIDC:
     def _decode_claims(self, token: str, key: dict[str, Any]) -> dict[str, Any]:
         return jwt.decode(
             token,
-            key=jwt.algorithms.RSAAlgorithm.from_jwk(key),
+            key=self._key_from_jwk(key),
             algorithms=["RS256"],
             options={"verify_aud": False},
             issuer=self._issuer,
         )
+
+    def _key_from_jwk(self, key: dict[str, Any]) -> Any:
+        algorithm = getattr(jwt.algorithms, "RSAAlgorithm", None)
+        if algorithm and hasattr(algorithm, "from_jwk"):
+            return algorithm.from_jwk(key)
+        return jwt.PyJWK.from_dict(key).key
 
     def _validate_audience(self, claims: dict[str, Any]) -> None:
         azp = claims.get("azp")

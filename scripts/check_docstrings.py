@@ -8,29 +8,45 @@ import ast
 from pathlib import Path
 
 
+def _is_dataclass_class(node: ast.ClassDef) -> bool:
+    """Return whether a class uses the dataclass decorator."""
+
+    return any(
+        (isinstance(dec, ast.Name) and dec.id == "dataclass")
+        or (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name) and dec.func.id == "dataclass")
+        for dec in node.decorator_list
+    )
+
+
+def _base_names(node: ast.ClassDef) -> set[str]:
+    """Return simple base class names used by a class definition."""
+
+    return {base.id for base in node.bases if isinstance(base, ast.Name)}
+
+
+def _needs_function_docstring(node: ast.FunctionDef | ast.AsyncFunctionDef, parent_class: str | None) -> bool:
+    """Return whether a public function-like node needs a docstring."""
+
+    if node.name.startswith("_") and node.name != "__init__":
+        return False
+    return not (parent_class and node.name.startswith("_"))
+
+
+def _needs_class_docstring(node: ast.ClassDef) -> bool:
+    """Return whether a public class-like node needs a docstring."""
+
+    bases = _base_names(node)
+    skipped_bases = {"Exception", "RuntimeError", "BaseException", "BaseModel"}
+    return not (node.name.startswith("_") or _is_dataclass_class(node) or bool(bases.intersection(skipped_bases)))
+
+
 def _needs_docstring(node: ast.AST, *, parent_class: str | None = None) -> bool:
     """Return whether `node` should carry an API contract docstring."""
 
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        name = node.name
-        if name.startswith("_") and name != "__init__":
-            return False
-        return not (parent_class and name.startswith("_"))
+        return _needs_function_docstring(node, parent_class)
     if isinstance(node, ast.ClassDef):
-        if node.name.startswith("_"):
-            return False
-        if any(
-            (isinstance(dec, ast.Name) and dec.id == "dataclass")
-            or (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name) and dec.func.id == "dataclass")
-            for dec in node.decorator_list
-        ):
-            return False
-        if any(
-            isinstance(base, ast.Name) and base.id in {"Exception", "RuntimeError", "BaseException"}
-            for base in node.bases
-        ):
-            return False
-        return not any(isinstance(base, ast.Name) and base.id == "BaseModel" for base in node.bases)
+        return _needs_class_docstring(node)
     return False
 
 
