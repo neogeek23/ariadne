@@ -210,12 +210,7 @@ class _CommsGuestNameMixin:
         resp.raise_for_status()
         return resp.json().get("displayname")
 
-    def _set_displayname(
-        self,
-        client: httpx.Client,
-        token: str,
-        target: DisplayNameTarget,
-    ) -> None:
+    def _set_displayname(self, client: httpx.Client, token: str, target: DisplayNameTarget) -> None:
         resp = client.put(
             f"{self._settings.comms_synapse_base}/_matrix/client/v3/profile/{urllib.parse.quote(target.user_id)}/displayname",
             headers=_auth(token),
@@ -313,14 +308,7 @@ class _CommsGuestNameMixin:
         members, existing = self._room_members(client, token, room_id)
         return room_id, members, existing
 
-    def _rename_mas_guests(
-        self,
-        client: httpx.Client,
-        admin_token: str,
-        room_id: str,
-        members: set[str],
-        existing: set[str],
-    ) -> MasGuestResult:
+    def _rename_mas_guests(self, client: httpx.Client, admin_token: str, room_id: str, members: set[str], existing: set[str]) -> MasGuestResult:
         renamed = 0
         skipped = 0
         mas_usernames: set[str] = set()
@@ -384,27 +372,14 @@ class _CommsGuestNameMixin:
         localpart = user_id.split(":", 1)[0].lstrip("@")
         return SynapseUserRef(entry=entry, user_id=user_id, localpart=localpart)
 
-    def _maybe_prune_synapse_guest(
-        self,
-        client: httpx.Client,
-        token: str,
-        entry: dict[str, Any],
-        user_id: str,
-        now_ms: int,
-    ) -> bool:
+    def _maybe_prune_synapse_guest(self, client: httpx.Client, token: str, entry: dict[str, Any], user_id: str, now_ms: int) -> bool:
         if not entry.get("is_guest"):
             return False
         if not self._should_prune_guest(entry, now_ms):
             return False
         return self._prune_guest(client, token, user_id)
 
-    def _needs_synapse_rename(
-        self,
-        client: httpx.Client,
-        token: str,
-        user: SynapseUserRef,
-        mas_usernames: set[str],
-    ) -> bool:
+    def _needs_synapse_rename(self, client: httpx.Client, token: str, user: SynapseUserRef, mas_usernames: set[str]) -> bool:
         if user.localpart in mas_usernames:
             return False
         is_guest = user.entry.get("is_guest")
@@ -421,13 +396,7 @@ class _CommsGuestNameMixin:
             return False
         return self._set_displayname_admin(client, token, user_id, new_name)
 
-    def _rename_synapse_guests(
-        self,
-        client: httpx.Client,
-        token: str,
-        existing: set[str],
-        mas_usernames: set[str],
-    ) -> SynapseGuestResult:
+    def _rename_synapse_guests(self, client: httpx.Client, token: str, existing: set[str], mas_usernames: set[str]) -> SynapseGuestResult:
         renamed = 0
         pruned = 0
         entries = self._synapse_entries(client, token)
