@@ -10,6 +10,9 @@ from .cluster_state_pods import *
 from .cluster_state_workloads import *
 
 
+PodFetchResult = tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]
+
+
 def _get_json(path: str) -> dict[str, Any]:
     facade = sys.modules.get("ariadne.services.cluster_state")
     getter = getattr(facade, "get_json", _default_get_json) if facade is not None else _default_get_json
@@ -40,9 +43,7 @@ def _fetch_flux(errors: list[str]) -> dict[str, Any]:
     return {}
 
 
-def _fetch_pods(
-    errors: list[str],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+def _fetch_pods(errors: list[str]) -> PodFetchResult:
     workloads: list[dict[str, Any]] = []
     namespace_pods: list[dict[str, Any]] = []
     namespace_nodes: list[dict[str, Any]] = []
