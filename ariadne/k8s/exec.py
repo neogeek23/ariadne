@@ -9,10 +9,7 @@ try:
     from kubernetes import client, config
     from kubernetes.stream import stream
 except Exception as exc:  # pragma: no cover - import checked at runtime
-    client = None
-    config = None
-    stream = None
-    _IMPORT_ERROR = exc
+    client, config, stream, _IMPORT_ERROR = None, None, None, exc
 else:
     _IMPORT_ERROR = None
 
@@ -72,13 +69,7 @@ class PodExecutor:
         self._label_selector = label_selector
         self._container = container
 
-    def exec(
-        self,
-        command: list[str] | str,
-        env: dict[str, str] | None = None,
-        timeout_sec: float | None = None,
-        check: bool = True,
-    ) -> ExecResult:
+    def exec(self, command: list[str] | str, env: dict[str, str] | None = None, timeout_sec: float | None = None, check: bool = True) -> ExecResult:
         pod = select_pod(self._namespace, self._label_selector)
         cmd = _build_command(command, env)
         api = _ensure_client()
