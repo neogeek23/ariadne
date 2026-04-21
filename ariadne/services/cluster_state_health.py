@@ -4,12 +4,10 @@ from typing import Any
 
 from .cluster_state_contract import *
 
-def _health_bullets(
-    metrics: dict[str, Any],
-    nodes_summary: dict[str, Any],
-    workloads_health: dict[str, Any],
-    anomalies: list[dict[str, Any]],
-) -> list[str]:
+HealthRows = list[dict[str, Any]]
+
+
+def _health_bullets(metrics: dict[str, Any], nodes_summary: dict[str, Any], workloads_health: dict[str, Any], anomalies: HealthRows) -> list[str]:
     bullets: list[str] = []
     nodes_total = metrics.get("nodes_total")
     nodes_ready = metrics.get("nodes_ready")
