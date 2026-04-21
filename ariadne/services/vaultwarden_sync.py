@@ -242,17 +242,12 @@ def _handle_existing_invite(state: VaultwardenInviteState) -> bool:
         state.counters.skipped += 1
         return True
     if not _should_refresh_invite(state.synced_ts):
-        if not state.synced_at:
-            _set_sync_status(state.username, state.status)
         state.counters.skipped += 1
         return True
     return False
 
 
-def _sync_user(
-    user: dict[str, Any],
-    counters: VaultwardenSyncCounters,
-) -> tuple[str | None, bool]:
+def _sync_user(user: dict[str, Any], counters: VaultwardenSyncCounters) -> tuple[str | None, bool]:
     status: str | None = None
     ok = False
     normalized = _normalize_user(user)
