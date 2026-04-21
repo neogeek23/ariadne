@@ -204,19 +204,11 @@ def _supply_chain_check_status(build_dir: Path) -> str:
     return "failed"
 
 
-def main() -> int:
-    repo_root = Path(__file__).resolve().parents[1]
-    build_dir = repo_root / "build"
+def _resolve_artifact_paths(repo_root: Path) -> tuple[Path, Path]:
+    """Find coverage and JUnit artifacts even when a test runner uses fallback names."""
+
     coverage_path = Path(os.getenv("COVERAGE_JSON", "build/coverage.json"))
     junit_path = Path(os.getenv("JUNIT_XML", "build/junit.xml"))
-    pushgateway_url = os.getenv(
-        "PUSHGATEWAY_URL", "http://platform-quality-gateway.monitoring.svc.cluster.local:9091"
-    ).strip()
-    suite = os.getenv("SUITE_NAME", "ariadne")
-    branch = os.getenv("BRANCH_NAME", "")
-    build_number = os.getenv("BUILD_NUMBER", "")
-    commit = os.getenv("GIT_COMMIT", "")
-
     if not coverage_path.exists():
         for candidate in (
             repo_root / "build" / "coverage.json",
@@ -230,6 +222,21 @@ def main() -> int:
         junit_candidates = sorted((repo_root / "build").glob("junit*.xml"))
         if junit_candidates:
             junit_path = junit_candidates[0]
+    return coverage_path, junit_path
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parents[1]
+    build_dir = repo_root / "build"
+    coverage_path, junit_path = _resolve_artifact_paths(repo_root)
+    pushgateway_url = os.getenv(
+        "PUSHGATEWAY_URL", "http://platform-quality-gateway.monitoring.svc.cluster.local:9091"
+    ).strip()
+    suite = os.getenv("SUITE_NAME", "ariadne")
+    branch = os.getenv("BRANCH_NAME", "")
+    build_number = os.getenv("BUILD_NUMBER", "")
+    commit = os.getenv("GIT_COMMIT", "")
+
     print(f"[metrics] coverage_path={coverage_path} exists={coverage_path.exists()}")
     print(f"[metrics] junit_path={junit_path} exists={junit_path.exists()}")
 

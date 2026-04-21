@@ -297,6 +297,8 @@ def _sync_user(
 
 
 def run_vaultwarden_sync() -> VaultwardenSyncSummary:
+    """Process pending Vaultwarden invite failures until the queue is healthy."""
+
     consecutive_failures = 0
     counters = VaultwardenSyncCounters()
 

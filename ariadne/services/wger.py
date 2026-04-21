@@ -446,6 +446,8 @@ def _rotation_check_input(username: str) -> tuple[WgerSyncInput | UserSyncOutcom
 
 
 class WgerService:
+    """Synchronize Keycloak users and password rotations into Wger."""
+
     def __init__(self) -> None:
         self._executor = PodExecutor(
             settings.wger_namespace,

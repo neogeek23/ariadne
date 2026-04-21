@@ -24,6 +24,8 @@ def _build_db(dsn: str, application_name: str) -> Database:
 
 
 def main() -> None:
+    """Run configured Ariadne and portal database migrations."""
+
     if not settings.ariadne_run_migrations:
         return
 

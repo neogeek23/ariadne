@@ -72,6 +72,8 @@ CLUSTER_STATE_KUSTOMIZATIONS_NOT_READY = Gauge(
 
 
 def record_task_run(task: str, status: str, duration_sec: float | None) -> None:
+    """Increment task counters and duration histograms for one run."""
+
     TASK_RUNS_TOTAL.labels(task=task, status=status).inc()
     if duration_sec is not None:
         TASK_DURATION_SECONDS.labels(task=task, status=status).observe(duration_sec)
@@ -84,6 +86,8 @@ def record_schedule_state(
     next_run_ts: float | None,
     ok: bool | None,
 ) -> None:
+    """Publish the latest scheduler timestamps and status for a task."""
+
     if last_run_ts:
         SCHEDULE_LAST_RUN_TS.labels(task=task).set(last_run_ts)
     if last_success_ts:
@@ -97,6 +101,8 @@ def record_schedule_state(
 
 
 def set_access_request_counts(counts: dict[str, int]) -> None:
+    """Set access-request gauges grouped by lifecycle status."""
+
     for status, count in counts.items():
         ACCESS_REQUESTS.labels(status=status).set(count)
 
@@ -108,6 +114,8 @@ def set_cluster_state_metrics(
     pods_running: float | None,
     kustomizations_not_ready: int | None,
 ) -> None:
+    """Set cluster-state gauges from the most recent collector snapshot."""
+
     CLUSTER_STATE_LAST_TS.set(collected_at.timestamp())
     if nodes_total is not None:
         CLUSTER_STATE_NODES_TOTAL.set(nodes_total)

@@ -115,6 +115,8 @@ def _password_too_long(password: str) -> bool:
 
 
 class MailuService:
+    """Synchronize Keycloak user mail settings into Mailu storage."""
+
     def __init__(self) -> None:
         self._db_config = {
             "host": settings.mailu_db_host,

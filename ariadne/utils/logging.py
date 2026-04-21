@@ -42,6 +42,8 @@ class LogConfig:
 
 
 class JsonFormatter(logging.Formatter):
+    """Format log records as structured JSON with Ariadne task context."""
+
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
@@ -87,6 +89,8 @@ class _ContextFilter(logging.Filter):
 
 
 def configure_logging(config: LogConfig | None = None) -> None:
+    """Configure process-wide JSON logging once for Ariadne services."""
+
     global _LOGGING_CONFIGURED
     if _LOGGING_CONFIGURED:
         return
@@ -109,11 +113,15 @@ def configure_logging(config: LogConfig | None = None) -> None:
 
 
 def get_logger(name: str) -> logging.Logger:
+    """Return a named logger using the shared Ariadne logging configuration."""
+
     return logging.getLogger(name)
 
 
 @contextmanager
 def task_context(name: str | None) -> Any:
+    """Attach a task name to log records emitted inside the context."""
+
     token = _TASK_NAME.set(name)
     try:
         yield

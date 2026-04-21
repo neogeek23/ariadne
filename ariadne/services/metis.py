@@ -39,6 +39,8 @@ def _normalize_payload(payload: Any) -> dict[str, Any]:
 
 
 class MetisService:
+    """Trigger Metis sentinel watch runs and normalize their response."""
+
     def ready(self) -> bool:
         return bool(_watch_url())
 

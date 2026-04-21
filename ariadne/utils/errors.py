@@ -39,6 +39,8 @@ def _http_error_detail(exc: httpx.HTTPStatusError) -> str:
 
 
 def safe_error_detail(exc: Exception, fallback: str) -> str:
+    """Return a user-safe error message without leaking noisy exception internals."""
+
     runtime_detail = _runtime_error_detail(exc)
     if runtime_detail:
         return runtime_detail

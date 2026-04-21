@@ -35,6 +35,8 @@ def _k8s_request(method: str, path: str, payload: dict[str, Any] | None = None) 
 
 
 def get_json(path: str) -> dict[str, Any]:
+    """Fetch a Kubernetes API path and return its JSON object payload."""
+
     payload = _k8s_request("GET", path)
     if not isinstance(payload, dict):
         raise RuntimeError("unexpected kubernetes response")
@@ -42,6 +44,8 @@ def get_json(path: str) -> dict[str, Any]:
 
 
 def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Post a JSON payload to the Kubernetes API and return the response."""
+
     data = _k8s_request("POST", path, payload)
     if not isinstance(data, dict):
         raise RuntimeError("unexpected kubernetes response")
@@ -49,6 +53,8 @@ def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def delete_json(path: str) -> dict[str, Any]:
+    """Delete a Kubernetes API resource and return the response payload."""
+
     data = _k8s_request("DELETE", path)
     if not isinstance(data, dict):
         raise RuntimeError("unexpected kubernetes response")
@@ -56,6 +62,8 @@ def delete_json(path: str) -> dict[str, Any]:
 
 
 def get_secret_value(namespace: str, name: str, key: str) -> str:
+    """Read and decode one string value from a Kubernetes Secret."""
+
     data = get_json(f"/api/v1/namespaces/{namespace}/secrets/{name}")
     blob = data.get("data") if isinstance(data.get("data"), dict) else {}
     raw = blob.get(key)

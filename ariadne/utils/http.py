@@ -7,6 +7,8 @@ _BEARER_PARTS = 2
 
 
 def extract_bearer_token(request: Request) -> str | None:
+    """Extract a Bearer token from a FastAPI request if one is present."""
+
     header = request.headers.get("Authorization", "")
     if not header:
         return None

@@ -498,6 +498,8 @@ def _rotation_check_input(username: str) -> tuple[FireflySyncInput | UserSyncOut
 
 
 class FireflyService:
+    """Synchronize Keycloak users and password rotations into Firefly."""
+
     def __init__(self) -> None:
         self._executor = PodExecutor(
             settings.firefly_namespace,

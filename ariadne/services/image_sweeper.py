@@ -107,6 +107,8 @@ sleep infinity
 
 
 class ImageSweeperService:
+    """Create Kubernetes cleanup jobs that prune stale node images."""
+
     def _job_payload(self, job_name: str) -> dict[str, Any]:
         job: dict[str, Any] = {
             "apiVersion": "batch/v1",

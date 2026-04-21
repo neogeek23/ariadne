@@ -94,6 +94,8 @@ def _extract_attr(attrs: Any, key: str) -> str:
 
 
 class ProvisioningManager:
+    """Coordinate approved access requests across identity and app services."""
+
     def __init__(self, db: Database, storage: Storage) -> None:
         self._db = db
         self._storage = storage
