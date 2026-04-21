@@ -200,10 +200,7 @@ def _vm_baseline_map(expr: str, label_key: str, window: str) -> dict[str, dict[s
     return baseline
 
 
-def _baseline_map_to_list(
-    baseline: dict[str, dict[str, float]],
-    name_key: str,
-) -> list[dict[str, Any]]:
+def _baseline_map_to_list(baseline: dict[str, dict[str, float]], name_key: str) -> list[dict[str, Any]]:
     output: list[dict[str, Any]] = []
     for name, stats in baseline.items():
         if not isinstance(name, str) or not name:
@@ -225,12 +222,7 @@ def _limit_entries(entries: list[dict[str, Any]], limit: int) -> list[dict[str, 
     return entries[:limit]
 
 
-def _vm_window_series(
-    expr: str,
-    label_key: str,
-    name_key: str,
-    window: str,
-) -> dict[str, list[dict[str, Any]]]:
+def _vm_window_series(expr: str, label_key: str, name_key: str, window: str) -> dict[str, list[dict[str, Any]]]:
     avg = _vector_to_named(
         _vm_vector(f"avg_over_time(({expr})[{window}])"),
         label_key,
@@ -253,13 +245,7 @@ def _trim_window_series(series: dict[str, list[dict[str, Any]]], limit: int) -> 
     return {key: _limit_entries(entries, limit) for key, entries in series.items()}
 
 
-def _build_metric_trends(
-    exprs: dict[str, str],
-    label_key: str,
-    name_key: str,
-    windows: tuple[str, ...],
-    limit: int,
-) -> dict[str, dict[str, dict[str, list[dict[str, Any]]]]]:
+def _build_metric_trends(exprs: dict[str, str], label_key: str, name_key: str, windows: tuple[str, ...], limit: int) -> dict[str, dict[str, dict[str, list[dict[str, Any]]]]]:
     trends: dict[str, dict[str, dict[str, list[dict[str, Any]]]]] = {}
     for metric, expr in exprs.items():
         metric_trends: dict[str, dict[str, list[dict[str, Any]]]] = {}
