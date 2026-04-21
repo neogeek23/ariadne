@@ -196,11 +196,11 @@ if [ "${install_rc}" -eq 0 ]; then
     -m pytest -ra -vv --durations=20 --junitxml "${JUNIT_XML}"
   tests_rc=$?
   python -c "import json; payload=json.load(open('build/coverage.json', encoding='utf-8')); percent=(payload.get('summary') or {}).get('percent_covered'); print(f'Coverage summary: {percent:.2f}%' if percent is not None else 'Coverage summary unavailable')" || true
-  if [ -f "${COVERAGE_JSON}" ] && [ -f scripts/check_coverage_contract.py ] && [ -f ci/coverage_contract.json ]; then
-    python scripts/check_coverage_contract.py "${COVERAGE_JSON}" ci/coverage_contract.json
+  if [ -f "${COVERAGE_JSON}" ] && [ -f scripts/check_coverage_contract.py ]; then
+    python scripts/check_coverage_contract.py "${COVERAGE_JSON}" --source-root ariadne --threshold "${COVERAGE_MIN}"
     coverage_contract_rc=$?
   else
-    echo "coverage contract check skipped: checker, contract, or coverage report missing"
+    echo "coverage contract check skipped: checker or coverage report missing"
   fi
 fi
 printf '%s\n' "${docs_rc}" > build/docs-naming.rc
