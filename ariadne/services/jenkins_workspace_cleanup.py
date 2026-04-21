@@ -105,11 +105,7 @@ def _validate_cleanup_settings() -> tuple[str, str, bool, int]:
     return namespace, prefix, dry_run, max_deletions
 
 
-def _planned_removed_pv_names_dry_run(
-    stale_pvcs: list[_CleanupCandidate],
-    stale_pvs: list[_CleanupCandidate],
-    max_deletions: int,
-) -> set[str]:
+def _planned_removed_pv_names_dry_run(stale_pvcs: list[_CleanupCandidate], stale_pvs: list[_CleanupCandidate], max_deletions: int) -> set[str]:
     remaining = max(max_deletions - len(stale_pvcs), 0)
     if remaining == 0:
         return set()
@@ -117,14 +113,7 @@ def _planned_removed_pv_names_dry_run(
     return set(names[:remaining])
 
 
-def _delete_candidates(
-    candidates: list[_CleanupCandidate],
-    *,
-    deletion_budget: int | None,
-    failure_log: str,
-    failure_field: str,
-    removed_pv_names: set[str] | None = None,
-) -> tuple[int, int, int, int | None]:
+def _delete_candidates(candidates: list[_CleanupCandidate], *, deletion_budget: int | None, failure_log: str, failure_field: str, removed_pv_names: set[str] | None = None) -> tuple[int, int, int, int | None]:
     deleted = 0
     skipped = 0
     failures = 0
@@ -152,14 +141,7 @@ def _delete_candidates(
     return deleted, skipped, failures, budget
 
 
-def _record_guard_cap(
-    *,
-    max_deletions: int,
-    stale_pvcs: list[_CleanupCandidate],
-    stale_pvs: list[_CleanupCandidate],
-    stale_volumes: list[_CleanupCandidate],
-    dry_run: bool,
-) -> None:
+def _record_guard_cap(*, max_deletions: int, stale_pvcs: list[_CleanupCandidate], stale_pvs: list[_CleanupCandidate], stale_volumes: list[_CleanupCandidate], dry_run: bool) -> None:
     planned_total = len(stale_pvcs) + len(stale_pvs) + len(stale_volumes)
     if planned_total <= max_deletions:
         return
@@ -179,14 +161,7 @@ def _record_guard_cap(
     )
 
 
-def _dry_run_summary(
-    *,
-    namespace: str,
-    max_deletions: int,
-    stale_pvcs: list[_CleanupCandidate],
-    stale_pvs: list[_CleanupCandidate],
-    all_pv_names: set[str],
-) -> JenkinsWorkspaceCleanupSummary:
+def _dry_run_summary(*, namespace: str, max_deletions: int, stale_pvcs: list[_CleanupCandidate], stale_pvs: list[_CleanupCandidate], all_pv_names: set[str]) -> JenkinsWorkspaceCleanupSummary:
     simulated_removed = _planned_removed_pv_names_dry_run(stale_pvcs, stale_pvs, max_deletions)
     stale_volumes = _workspace_longhorn_candidates(settings, get_json, all_pv_names, simulated_removed)
     _record_guard_cap(
@@ -222,14 +197,7 @@ def _dry_run_summary(
     )
 
 
-def _delete_run_summary(
-    *,
-    namespace: str,
-    max_deletions: int,
-    stale_pvcs: list[_CleanupCandidate],
-    stale_pvs: list[_CleanupCandidate],
-    all_pv_names: set[str],
-) -> JenkinsWorkspaceCleanupSummary:
+def _delete_run_summary(*, namespace: str, max_deletions: int, stale_pvcs: list[_CleanupCandidate], stale_pvs: list[_CleanupCandidate], all_pv_names: set[str]) -> JenkinsWorkspaceCleanupSummary:
     removed_pv_names: set[str] = set()
     deletion_budget: int | None = max_deletions
     pvcs_deleted, pvc_skipped, pvc_failures, deletion_budget = _delete_candidates(
