@@ -138,11 +138,7 @@ class MailuService:
         )
 
     @staticmethod
-    def resolve_mailu_email(
-        username: str,
-        attributes: dict[str, Any] | None,
-        fallback_email: str = "",
-    ) -> str:
+    def resolve_mailu_email(username: str, attributes: dict[str, Any] | None, fallback_email: str = "") -> str:
         attrs = attributes or {}
         explicit = _extract_attr(attrs, MAILU_EMAIL_ATTR)
         if explicit:
@@ -182,12 +178,7 @@ class MailuService:
             },
         )
 
-    def _prepare_updates(
-        self,
-        username: str,
-        attrs: dict[str, Any],
-        mailu_email: str,
-    ) -> tuple[bool, dict[str, list[str]], str]:
+    def _prepare_updates(self, username: str, attrs: dict[str, Any], mailu_email: str) -> tuple[bool, dict[str, list[str]], str]:
         updates: dict[str, list[str]] = {}
         if not _extract_attr(attrs, MAILU_EMAIL_ATTR):
             updates[MAILU_EMAIL_ATTR] = [mailu_email]
@@ -228,10 +219,7 @@ class MailuService:
             return True
         return self._is_service_account(user, username)
 
-    def _build_sync_context(
-        self,
-        user: dict[str, Any],
-    ) -> tuple[MailuSyncContext | None, MailuUserSyncResult | None]:
+    def _build_sync_context(self, user: dict[str, Any]) -> tuple[MailuSyncContext | None, MailuUserSyncResult | None]:
         username = self._username(user)
         if self._should_skip_user(user, username):
             return None, MailuUserSyncResult(skipped=1)
@@ -270,11 +258,7 @@ class MailuService:
             None,
         )
 
-    def _ensure_mailbox_with_retry(
-        self,
-        conn: psycopg.Connection,
-        ctx: MailuSyncContext,
-    ) -> tuple[bool, bool, bool]:
+    def _ensure_mailbox_with_retry(self, conn: psycopg.Connection, ctx: MailuSyncContext) -> tuple[bool, bool, bool]:
         mailbox_ok = False
         rotated = False
         failed = False
@@ -305,12 +289,7 @@ class MailuService:
         return mailbox_ok, failed, rotated
 
     @staticmethod
-    def _build_sync_result(
-        updated: int,
-        mailbox_ok: bool,
-        failed: bool,
-        rotated: bool,
-    ) -> MailuUserSyncResult:
+    def _build_sync_result(updated: int, mailbox_ok: bool, failed: bool, rotated: bool) -> MailuUserSyncResult:
         if failed:
             return MailuUserSyncResult(failures=1, updated=updated)
         if mailbox_ok:
@@ -326,13 +305,7 @@ class MailuService:
         mailbox_ok, failed, rotated = self._ensure_mailbox_with_retry(conn, ctx)
         return self._build_sync_result(ctx.updated, mailbox_ok, failed, rotated)
 
-    def _ensure_mailbox(
-        self,
-        conn: psycopg.Connection,
-        email: str,
-        password: str,
-        display_name: str,
-    ) -> bool:
+    def _ensure_mailbox(self, conn: psycopg.Connection, email: str, password: str, display_name: str) -> bool:
         email = (email or "").strip()
         if not email or "@" not in email:
             return False
