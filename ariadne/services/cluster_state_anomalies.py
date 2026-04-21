@@ -34,13 +34,7 @@ def _pvc_pressure_signals(metrics: dict[str, Any]) -> list[dict[str, Any]]:
     return output
 
 
-def _build_anomalies(
-    metrics: dict[str, Any],
-    nodes_summary: dict[str, Any],
-    workloads_health: dict[str, Any],
-    kustomizations: dict[str, Any],
-    events: dict[str, Any],
-) -> list[dict[str, Any]]:
+def _build_anomalies(metrics: dict[str, Any], nodes_summary: dict[str, Any], workloads_health: dict[str, Any], kustomizations: dict[str, Any], events: dict[str, Any]) -> list[dict[str, Any]]:
     anomalies: list[dict[str, Any]] = []
     _append_pod_anomalies(anomalies, metrics)
     _append_workload_anomalies(anomalies, workloads_health)
@@ -73,9 +67,7 @@ def _append_pod_anomalies(anomalies: list[dict[str, Any]], metrics: dict[str, An
         )
 
 
-def _append_workload_anomalies(
-    anomalies: list[dict[str, Any]], workloads_health: dict[str, Any]
-) -> None:
+def _append_workload_anomalies(anomalies: list[dict[str, Any]], workloads_health: dict[str, Any]) -> None:
     for key in ("deployments", "statefulsets", "daemonsets"):
         entry = workloads_health.get(key) if isinstance(workloads_health.get(key), dict) else {}
         not_ready = entry.get("not_ready") or 0

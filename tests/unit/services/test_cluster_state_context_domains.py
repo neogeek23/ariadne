@@ -151,7 +151,13 @@ def test_health_anomaly_signal_profile_and_attention_domains() -> None:
     anomaly_rows = anomalies._build_anomalies(metrics, nodes_summary, workloads_health, kustomizations, events)
     assert {row["kind"] for row in anomaly_rows} >= {"pods_pending", "pvc_pressure", "flux_not_ready"}
     assert anomalies._severity_rank("critical") == 0
+    assert anomalies._severity_rank("unknown") == 2
     assert anomalies._pvc_pressure_signals(metrics)[0]["target"] == "apps/data"
+    assert anomalies._pvc_pressure_signals({"pvc_usage_top": [{"metric": {"namespace": "apps", "persistentvolumeclaim": "cold"}, "value": 79.0}]}) == []
+    without_optional = []
+    anomalies._append_node_anomalies(without_optional, {})
+    anomalies._append_event_anomalies(without_optional, {})
+    assert without_optional == []
 
     bullets = health._health_bullets(metrics, nodes_summary, workloads_health, anomaly_rows)
     assert bullets[0] == "Nodes ready: 1/2"
