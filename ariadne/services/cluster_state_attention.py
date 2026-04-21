@@ -104,12 +104,7 @@ def _workload_attention_entries(workloads_health: dict[str, Any]) -> list[dict[s
     return entries
 
 
-def _build_attention_ranked(
-    metrics: dict[str, Any],
-    node_context: list[dict[str, Any]],
-    pod_issues: dict[str, Any],
-    workloads_health: dict[str, Any],
-) -> list[dict[str, Any]]:
+def _build_attention_ranked(metrics: dict[str, Any], node_context: list[dict[str, Any]], pod_issues: dict[str, Any], workloads_health: dict[str, Any]) -> list[dict[str, Any]]:
     entries = (
         _node_attention_entries(node_context)
         + _pvc_attention_entries(metrics)
