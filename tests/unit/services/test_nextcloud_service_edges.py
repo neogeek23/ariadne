@@ -186,3 +186,118 @@ def test_nextcloud_sync_user_mail_and_external_api(monkeypatch) -> None:
     monkeypatch.setattr(nextcloud_module, "settings", _settings(nextcloud_url=""))
     with pytest.raises(RuntimeError):
         svc._external_api("GET", "/apps")
+
+
+def test_nextcloud_cron_and_occ_account_listing_edges(monkeypatch) -> None:
+    monkeypatch.setattr(nextcloud_module, "settings", _settings(nextcloud_namespace=""))
+    svc = NextcloudService()
+    with pytest.raises(RuntimeError):
+        svc.run_cron()
+
+    monkeypatch.setattr(nextcloud_module, "settings", _settings())
+    svc = NextcloudService()
+    monkeypatch.setattr(svc, "_exec_with_fallback", lambda *_args, **_kwargs: (_ for _ in ()).throw(ExecError("boom")))
+    assert svc.run_cron() == {"status": "error", "detail": "boom"}
+
+    monkeypatch.setattr(svc, "_exec_with_fallback", lambda *_args, **_kwargs: types.SimpleNamespace(stdout="", stderr="", ok=True))
+    assert svc.run_cron() == {"status": "ok"}
+
+    monkeypatch.setattr(svc, "_occ", lambda args: "raw export" if args == ["mail:account:export", "alice"] else "")
+    monkeypatch.setattr(nextcloud_module, "_parse_mail_export", lambda output: [("1", output)])
+    assert svc._list_mail_accounts("alice") == [("1", "raw export")]
+
+
+def test_nextcloud_editor_mode_skip_and_failure_edges(monkeypatch) -> None:
+    monkeypatch.setattr(nextcloud_module, "settings", _settings())
+    svc = NextcloudService()
+    svc._set_editor_mode_richtext(["not-a-number"])
+    svc._set_editor_mode_richtext(["12"])
+
+    monkeypatch.setattr(nextcloud_module, "settings", _settings(nextcloud_db_host="db", nextcloud_db_password="pw"))
+    monkeypatch.setattr(nextcloud_module.psycopg, "connect", lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("db down")))
+    svc._set_editor_mode_richtext(["12"])
+
+
+def test_nextcloud_keycloak_metadata_and_normalization_failures(monkeypatch) -> None:
+    monkeypatch.setattr(nextcloud_module, "settings", _settings())
+    svc = NextcloudService()
+    monkeypatch.setattr(nextcloud_module.keycloak_admin, "update_user_safe", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("kc down")))
+    svc._set_user_mail_meta("uid", "alice@bstein.dev", 1)
+
+    assert svc._normalize_user({"username": "alice", "enabled": False}) is None
+    user = {"id": "uid", "username": "alice", "enabled": True}
+    monkeypatch.setattr(nextcloud_module.keycloak_admin, "get_user", lambda _user_id: (_ for _ in ()).throw(RuntimeError("kc down")))
+    assert svc._normalize_user(user) == ("alice", "uid", user)
+
+
+def test_nextcloud_mail_sync_context_skip_and_attribute_edges(monkeypatch) -> None:
+    monkeypatch.setattr(nextcloud_module, "settings", _settings())
+    svc = NextcloudService()
+    counters = MailSyncCounters()
+
+    assert svc._mail_sync_context({"username": ""}, counters) is None
+    assert svc._mail_sync_context({"username": "alice", "attributes": {}}, counters) is None
+    assert counters.skipped == 2
+
+    user = {"username": "alice", "attributes": {"mailu_app_password": ["pw"]}}
+    monkeypatch.setattr(nextcloud_module, "_resolve_mailu_email", lambda username, _user: f"{username}@bstein.dev")
+    monkeypatch.setattr(nextcloud_module.keycloak_admin, "set_user_attribute", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("kc down")))
+    assert svc._mail_sync_context(user, counters) == ("alice", "", "alice@bstein.dev", "pw", user)
+
+
+def test_nextcloud_sync_user_mail_short_circuits(monkeypatch) -> None:
+    monkeypatch.setattr(nextcloud_module, "settings", _settings())
+    svc = NextcloudService()
+    counters = MailSyncCounters()
+    svc._sync_user_mail({"username": ""}, counters)
+    assert counters.skipped == 1
+
+    context = ("alice", "uid", "alice@bstein.dev", "pw", {"username": "alice"})
+    monkeypatch.setattr(svc, "_mail_sync_context", lambda *_args: context)
+    monkeypatch.setattr(svc, "_ensure_nextcloud_user", lambda *_args: (_ for _ in ()).throw(RuntimeError("ensure failed")))
+    svc._sync_user_mail({"username": "alice"}, counters)
+    assert counters.last_error == "nextcloud user ensure failed: ensure failed"
+
+    monkeypatch.setattr(svc, "_ensure_nextcloud_user", lambda *_args: None)
+    monkeypatch.setattr(svc, "_list_mail_accounts_safe", lambda *_args: None)
+    before = counters.processed
+    svc._sync_user_mail({"username": "alice"}, counters)
+    assert counters.processed == before
+
+    monkeypatch.setattr(svc, "_list_mail_accounts_safe", lambda *_args: [("1", "alice@bstein.dev")])
+    monkeypatch.setattr(svc, "_sync_mail_accounts", lambda *_args: False)
+    svc._sync_user_mail({"username": "alice"}, counters)
+    assert counters.processed == before + 1
+
+    account_calls = iter([[("1", "alice@bstein.dev")], None])
+    monkeypatch.setattr(svc, "_list_mail_accounts_safe", lambda *_args: next(account_calls))
+    monkeypatch.setattr(svc, "_sync_mail_accounts", lambda *_args: True)
+    applied: list[tuple[str, str, list[tuple[str, str]]]] = []
+    monkeypatch.setattr(svc, "_apply_mail_metadata", lambda *args: applied.append(args))
+    svc._sync_user_mail({"username": "alice"}, counters)
+    assert not applied
+
+
+def test_nextcloud_external_api_credentials_and_non_json_edges(monkeypatch) -> None:
+    monkeypatch.setattr(nextcloud_module, "settings", _settings(nextcloud_admin_password=""))
+    svc = NextcloudService()
+    with pytest.raises(RuntimeError):
+        svc._external_api("GET", "/apps")
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        def request(self, *_args, **_kwargs):
+            return DummyResponse()
+
+    monkeypatch.setattr(nextcloud_module, "settings", _settings())
+    monkeypatch.setattr(nextcloud_module.httpx, "Client", FakeClient)
+    assert svc._external_api("GET", "/apps") == {}

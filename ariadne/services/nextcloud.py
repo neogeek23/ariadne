@@ -34,13 +34,7 @@ class NextcloudService:
             settings.nextcloud_container,
         )
 
-    def _exec_with_fallback(
-        self,
-        primary: list[str],
-        fallback: list[str],
-        env: dict[str, str] | None = None,
-        check: bool = True,
-    ) -> ExecResult:
+    def _exec_with_fallback(self, primary: list[str], fallback: list[str], env: dict[str, str] | None = None, check: bool = True) -> ExecResult:
         try:
             result = self._executor.exec(
                 primary,
@@ -67,12 +61,7 @@ class NextcloudService:
             )
         return result
 
-    def _occ_exec(
-        self,
-        args: list[str],
-        env: dict[str, str] | None = None,
-        check: bool = True,
-    ) -> ExecResult:
+    def _occ_exec(self, args: list[str], env: dict[str, str] | None = None, check: bool = True) -> ExecResult:
         command = ["runuser", "-u", "www-data", "--", "php", "/var/www/html/occ", *args]
         fallback = ["php", "/var/www/html/occ", *args]
         return self._exec_with_fallback(command, fallback, env=env, check=check)
@@ -81,12 +70,7 @@ class NextcloudService:
         result = self._occ_exec(args, check=True)
         return result.stdout
 
-    def _ensure_nextcloud_user(
-        self,
-        username: str,
-        mailu_email: str,
-        display_name: str,
-    ) -> None:
+    def _ensure_nextcloud_user(self, username: str, mailu_email: str, display_name: str) -> None:
         result = self._occ_exec(["user:info", username], check=False)
         if result.ok:
             return
@@ -191,11 +175,7 @@ class NextcloudService:
                 full_user = user
         return username_val, user_id, full_user
 
-    def _list_mail_accounts_safe(
-        self,
-        username: str,
-        counters: MailSyncCounters,
-    ) -> list[tuple[str, str]] | None:
+    def _list_mail_accounts_safe(self, username: str, counters: MailSyncCounters) -> list[tuple[str, str]] | None:
         try:
             return self._list_mail_accounts(username)
         except Exception as exc:
@@ -207,11 +187,7 @@ class NextcloudService:
             )
             return None
 
-    def _select_primary_account(
-        self,
-        mailu_accounts: list[tuple[str, str]],
-        mailu_email: str,
-    ) -> tuple[str, str]:
+    def _select_primary_account(self, mailu_accounts: list[tuple[str, str]], mailu_email: str) -> tuple[str, str]:
         primary_id = ""
         primary_email = ""
         for account_id, account_email in mailu_accounts:
@@ -224,13 +200,7 @@ class NextcloudService:
                 break
         return primary_id, primary_email
 
-    def _update_mail_account(
-        self,
-        username: str,
-        primary_id: str,
-        mailu_email: str,
-        app_pw: str,
-    ) -> str | None:
+    def _update_mail_account(self, username: str, primary_id: str, mailu_email: str, app_pw: str) -> str | None:
         try:
             self._occ(
                 [
@@ -295,12 +265,7 @@ class NextcloudService:
         except Exception as exc:
             return str(exc)
 
-    def _delete_extra_accounts(
-        self,
-        mailu_accounts: list[tuple[str, str]],
-        primary_id: str,
-        counters: MailSyncCounters,
-    ) -> int:
+    def _delete_extra_accounts(self, mailu_accounts: list[tuple[str, str]], primary_id: str, counters: MailSyncCounters) -> int:
         deleted = 0
         for account_id, _account_email in mailu_accounts:
             if account_id == primary_id:
@@ -319,11 +284,7 @@ class NextcloudService:
             if email.lower().endswith(f"@{settings.mailu_domain.lower()}")
         ]
 
-    def _summarize_mail_accounts(
-        self,
-        accounts: list[tuple[str, str]],
-        mailu_email: str,
-    ) -> tuple[int, str, list[str]]:
+    def _summarize_mail_accounts(self, accounts: list[tuple[str, str]], mailu_email: str) -> tuple[int, str, list[str]]:
         mailu_accounts = self._mailu_accounts(accounts)
         account_count = len(mailu_accounts)
         primary_email = ""
@@ -337,11 +298,7 @@ class NextcloudService:
                 primary_email = account_email
         return account_count, primary_email, editor_mode_ids
 
-    def _mail_sync_context(
-        self,
-        user: dict[str, Any],
-        counters: MailSyncCounters,
-    ) -> tuple[str, str, str, str, dict[str, Any]] | None:
+    def _mail_sync_context(self, user: dict[str, Any], counters: MailSyncCounters) -> tuple[str, str, str, str, dict[str, Any]] | None:
         normalized = self._normalize_user(user)
         if not normalized:
             counters.skipped += 1
@@ -360,14 +317,7 @@ class NextcloudService:
                 pass
         return username, user_id, mailu_email, app_pw, full_user
 
-    def _sync_mail_accounts(
-        self,
-        username: str,
-        mailu_email: str,
-        app_pw: str,
-        accounts: list[tuple[str, str]],
-        counters: MailSyncCounters,
-    ) -> bool:
+    def _sync_mail_accounts(self, username: str, mailu_email: str, app_pw: str, accounts: list[tuple[str, str]], counters: MailSyncCounters) -> bool:
         mailu_accounts = self._mailu_accounts(accounts)
         if mailu_accounts:
             primary_id, _primary_email = self._select_primary_account(mailu_accounts, mailu_email)
@@ -385,12 +335,7 @@ class NextcloudService:
             counters.created += 1
         return True
 
-    def _apply_mail_metadata(
-        self,
-        user_id: str,
-        mailu_email: str,
-        accounts: list[tuple[str, str]],
-    ) -> None:
+    def _apply_mail_metadata(self, user_id: str, mailu_email: str, accounts: list[tuple[str, str]]) -> None:
         account_count, primary_email, editor_mode_ids = self._summarize_mail_accounts(accounts, mailu_email)
         self._set_editor_mode_richtext(editor_mode_ids)
         if user_id:
