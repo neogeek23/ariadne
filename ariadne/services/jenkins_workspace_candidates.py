@@ -88,11 +88,7 @@ def _active_workspace_claims(settings_obj: Any, get_json_func: Callable[[str], d
     return active
 
 
-def _workspace_pv_candidates(
-    settings_obj: Any,
-    get_json_func: Callable[[str], dict[str, Any]],
-    active_claims: set[str],
-) -> tuple[list[_CleanupCandidate], set[str]]:
+def _workspace_pv_candidates(settings_obj: Any, get_json_func: Callable[[str], dict[str, Any]], active_claims: set[str]) -> tuple[list[_CleanupCandidate], set[str]]:
     """Find releasable Jenkins workspace PVs and keep a set of all PV names."""
 
     namespace = settings_obj.jenkins_workspace_namespace
@@ -141,11 +137,7 @@ def _workspace_pv_candidates(
     return candidates, all_pv_names
 
 
-def _workspace_pvc_candidates(
-    settings_obj: Any,
-    get_json_func: Callable[[str], dict[str, Any]],
-    active_claims: set[str],
-) -> list[_CleanupCandidate]:
+def _workspace_pvc_candidates(settings_obj: Any, get_json_func: Callable[[str], dict[str, Any]], active_claims: set[str]) -> list[_CleanupCandidate]:
     """Find stale Jenkins workspace PVCs that are not actively referenced."""
 
     namespace = settings_obj.jenkins_workspace_namespace
@@ -183,10 +175,7 @@ def _workspace_pvc_candidates(
     return candidates
 
 
-def _workspace_binding_from_longhorn(
-    metadata: dict[str, Any],
-    status: dict[str, Any],
-) -> _LonghornBinding:
+def _workspace_binding_from_longhorn(metadata: dict[str, Any], status: dict[str, Any]) -> _LonghornBinding:
     labels = metadata.get("labels") if isinstance(metadata.get("labels"), dict) else {}
     kubernetes_status = status.get("kubernetesStatus") if isinstance(status.get("kubernetesStatus"), dict) else {}
     pvc_name = labels.get("kubernetes.io/created-for/pvc/name")
@@ -203,13 +192,7 @@ def _workspace_binding_from_longhorn(
     )
 
 
-def _should_delete_longhorn_volume(
-    settings_obj: Any,
-    name: str,
-    binding: _LonghornBinding,
-    all_pv_names: set[str],
-    removed_pv_names: set[str],
-) -> bool:
+def _should_delete_longhorn_volume(settings_obj: Any, name: str, binding: _LonghornBinding, all_pv_names: set[str], removed_pv_names: set[str]) -> bool:
     if name in removed_pv_names or binding.referenced_pv_name in removed_pv_names:
         return True
     if not _is_workspace_name(settings_obj, binding.pvc_name):
@@ -225,12 +208,7 @@ def _should_delete_longhorn_volume(
     )
 
 
-def _workspace_longhorn_candidates(
-    settings_obj: Any,
-    get_json_func: Callable[[str], dict[str, Any]],
-    all_pv_names: set[str],
-    removed_pv_names: set[str],
-) -> list[_CleanupCandidate]:
+def _workspace_longhorn_candidates(settings_obj: Any, get_json_func: Callable[[str], dict[str, Any]], all_pv_names: set[str], removed_pv_names: set[str]) -> list[_CleanupCandidate]:
     namespace = "longhorn-system"
     payload = get_json_func("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
     items = payload.get("items") if isinstance(payload.get("items"), list) else []
