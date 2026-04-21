@@ -94,13 +94,7 @@ class Database:
         except Exception:
             pass
 
-    def migrate(
-        self,
-        lock_id: int,
-        *,
-        include_ariadne_tables: bool = True,
-        include_access_requests: bool = True,
-    ) -> None:
+    def migrate(self, lock_id: int, *, include_ariadne_tables: bool = True, include_access_requests: bool = True) -> None:
         with self.connection() as conn:
             self._configure_timeouts(conn)
             if not self._try_advisory_lock(conn, lock_id):
