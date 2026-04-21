@@ -56,13 +56,7 @@ def _event_context(payload: dict[str, Any] | None) -> dict[str, Any]:
 class MailuEventRunner:
     """Debounce Keycloak events into Mailu synchronization runs."""
 
-    def __init__(
-        self,
-        min_interval_sec: float,
-        wait_timeout_sec: float,
-        runner: Callable[[str, bool], tuple[str, str]] | None = None,
-        thread_factory: Callable[..., threading.Thread] = threading.Thread,
-    ) -> None:
+    def __init__(self, min_interval_sec: float, wait_timeout_sec: float, runner: Callable[[str, bool], tuple[str, str]] | None = None, thread_factory: Callable[..., threading.Thread] = threading.Thread) -> None:
         self._min_interval_sec = min_interval_sec
         self._wait_timeout_sec = wait_timeout_sec
         self._runner = runner or self._default_runner
