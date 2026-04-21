@@ -17,7 +17,7 @@ spec:
     - name: harbor-robot-pipeline
   containers:
     - name: dind
-      image: docker:27-dind
+      image: registry.bstein.dev/bstein/docker:27-dind
       securityContext:
         privileged: true
       env:
@@ -31,7 +31,7 @@ spec:
         - name: dind-storage
           mountPath: /var/lib/docker
     - name: builder
-      image: docker:27
+      image: registry.bstein.dev/bstein/docker:27
       command: ["cat"]
       tty: true
       env:
