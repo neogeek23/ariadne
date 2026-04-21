@@ -1,7 +1,6 @@
 pipeline {
   agent {
     kubernetes {
-      label 'ariadne'
       defaultContainer 'builder'
       yaml """
 apiVersion: v1
