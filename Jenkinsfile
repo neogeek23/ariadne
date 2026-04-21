@@ -331,6 +331,7 @@ printf '%s\n' "${gate_rc}" > build/quality-gate.rc
             }
             retry_buildx \
               --platform linux/arm64 \
+              --network host \
               --file Dockerfile.base \
               --tag "${REGISTRY}/ariadne-base:py312" \
               --push \
@@ -360,6 +361,7 @@ printf '%s\n' "${gate_rc}" > build/quality-gate.rc
             }
             retry_buildx \
               --platform linux/arm64 \
+              --network host \
               --tag "${IMAGE}:${VERSION_TAG}" \
               --tag "${IMAGE}:latest" \
               --push \
