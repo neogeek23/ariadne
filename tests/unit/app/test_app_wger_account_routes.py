@@ -137,3 +137,37 @@ def test_wger_reset_handles_find_user_error(monkeypatch) -> None:
         headers={"Authorization": "Bearer token"},
     )
     assert resp.status_code == 200
+
+
+def test_wger_rotation_check(monkeypatch) -> None:
+    ctx = AuthContext(username="alice", email="", groups=["dev"], claims={})
+    client = _client(monkeypatch, ctx)
+
+    monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
+    monkeypatch.setattr(app_module.wger, "check_rotation_for_user", lambda username: {"status": "ok", "username": username})
+
+    resp = client.post(
+        "/api/account/wger/rotation/check",
+        headers={"Authorization": "Bearer token"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "username": "alice"}
+
+
+def test_wger_rotation_check_error(monkeypatch) -> None:
+    ctx = AuthContext(username="alice", email="", groups=["dev"], claims={})
+    client = _client(monkeypatch, ctx)
+
+    monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
+    monkeypatch.setattr(
+        app_module.wger,
+        "check_rotation_for_user",
+        lambda username: {"status": "error", "detail": "stale"},
+    )
+
+    resp = client.post(
+        "/api/account/wger/rotation/check",
+        headers={"Authorization": "Bearer token"},
+    )
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "stale"

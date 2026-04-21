@@ -55,6 +55,7 @@ def test_rotate_mailu_password_sync_error(monkeypatch) -> None:
 
     monkeypatch.setattr(app_module.keycloak_admin, "ready", lambda: True)
     monkeypatch.setattr(app_module.keycloak_admin, "set_user_attribute", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.mailu, "ready", lambda: True)
     monkeypatch.setattr(app_module.mailu, "sync", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")))
     monkeypatch.setattr(app_module.nextcloud, "sync_mail", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")))
 
