@@ -5,8 +5,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY ariadne /app/ariadne
+COPY --chown=ariadne:ariadne ariadne /app/ariadne
 
 EXPOSE 8080
 
+USER ariadne
 CMD ["uvicorn", "ariadne.app:app", "--host", "0.0.0.0", "--port", "8080"]
