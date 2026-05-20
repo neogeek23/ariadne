@@ -242,6 +242,14 @@ def _jenkins_workspace_cleanup_config() -> dict[str, Any]:
     }
 
 
+def _testing_triage_config() -> dict[str, Any]:
+    return {
+        "testing_triage_model_url": _env("ARIADNE_TESTING_TRIAGE_MODEL_URL", "").rstrip("/"),
+        "testing_triage_model": _env("ARIADNE_TESTING_TRIAGE_MODEL", "qwen2.5:7b-instruct-q4_0"),
+        "testing_triage_model_timeout_sec": _env_float("ARIADNE_TESTING_TRIAGE_MODEL_TIMEOUT_SEC", 180.0),
+    }
+
+
 def _vaultwarden_config() -> dict[str, Any]:
     return {
         "vaultwarden_namespace": _env("VAULTWARDEN_NAMESPACE", "vaultwarden"),

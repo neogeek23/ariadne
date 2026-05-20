@@ -217,10 +217,13 @@ def test_testing_triage_routes(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
     bundle = {"kind": "testing_triage_bundle", "summary": {"status": "ok"}}
+    diagnosis = {"kind": "testing_triage_diagnosis", "status": "ok"}
     recorded = []
 
     monkeypatch.setattr(app_module, "latest_testing_triage_bundle", lambda _storage: bundle)
     monkeypatch.setattr(app_module, "collect_testing_triage", lambda _storage: bundle)
+    monkeypatch.setattr(app_module, "latest_testing_triage_diagnosis", lambda _storage: diagnosis)
+    monkeypatch.setattr(app_module, "run_testing_triage_diagnosis", lambda _storage: diagnosis)
     monkeypatch.setattr(app_module.storage, "record_event", lambda event, detail: recorded.append((event, detail)))
 
     admin_latest = client.get(
@@ -228,31 +231,53 @@ def test_testing_triage_routes(monkeypatch) -> None:
         headers={"Authorization": "Bearer token"},
     )
     internal_latest = client.get("/api/internal/testing/triage/latest")
+    admin_diagnosis_latest = client.get(
+        "/api/admin/testing/triage/diagnosis/latest",
+        headers={"Authorization": "Bearer token"},
+    )
+    internal_diagnosis_latest = client.get("/api/internal/testing/triage/diagnosis/latest")
     admin_collect = client.post(
         "/api/admin/testing/triage/collect",
         headers={"Authorization": "Bearer token"},
     )
     internal_collect = client.post("/api/internal/testing/triage/collect")
+    admin_diagnosis_run = client.post(
+        "/api/admin/testing/triage/diagnosis/run",
+        headers={"Authorization": "Bearer token"},
+    )
+    internal_diagnosis_run = client.post("/api/internal/testing/triage/diagnosis/run")
 
     assert admin_latest.status_code == 200
     assert internal_latest.status_code == 200
+    assert admin_diagnosis_latest.status_code == 200
+    assert internal_diagnosis_latest.status_code == 200
     assert admin_collect.status_code == 200
     assert internal_collect.status_code == 200
+    assert admin_diagnosis_run.status_code == 200
+    assert internal_diagnosis_run.status_code == 200
     assert recorded[0][0] == app_module.TRIAGE_EVENT_TYPE
 
 def test_testing_triage_latest_unavailable(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
     monkeypatch.setattr(app_module, "latest_testing_triage_bundle", lambda _storage: None)
+    monkeypatch.setattr(app_module, "latest_testing_triage_diagnosis", lambda _storage: None)
 
     admin_resp = client.get(
         "/api/admin/testing/triage/latest",
         headers={"Authorization": "Bearer token"},
     )
     internal_resp = client.get("/api/internal/testing/triage/latest")
+    admin_diagnosis = client.get(
+        "/api/admin/testing/triage/diagnosis/latest",
+        headers={"Authorization": "Bearer token"},
+    )
+    internal_diagnosis = client.get("/api/internal/testing/triage/diagnosis/latest")
 
     assert admin_resp.status_code == 404
     assert internal_resp.status_code == 404
+    assert admin_diagnosis.status_code == 404
+    assert internal_diagnosis.status_code == 404
 
 def test_access_request_approve(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})

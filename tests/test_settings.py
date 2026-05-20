@@ -34,6 +34,9 @@ def test_from_env_includes_jenkins_weather_settings(monkeypatch) -> None:
     monkeypatch.setenv("JENKINS_API_TIMEOUT_SEC", "8.5")
     monkeypatch.setenv("ARIADNE_SCHEDULE_JENKINS_BUILD_WEATHER", "*/9 * * * *")
     monkeypatch.setenv("ARIADNE_SCHEDULE_TESTING_TRIAGE", "*/11 * * * *")
+    monkeypatch.setenv("ARIADNE_TESTING_TRIAGE_MODEL_URL", "http://openclaw-ollama:11434/")
+    monkeypatch.setenv("ARIADNE_TESTING_TRIAGE_MODEL", "local-model")
+    monkeypatch.setenv("ARIADNE_TESTING_TRIAGE_MODEL_TIMEOUT_SEC", "33.5")
 
     cfg = Settings.from_env()
     assert cfg.jenkins_base_url == "https://ci.bstein.dev"
@@ -42,3 +45,6 @@ def test_from_env_includes_jenkins_weather_settings(monkeypatch) -> None:
     assert cfg.jenkins_api_timeout_sec == 8.5
     assert cfg.jenkins_build_weather_cron == "*/9 * * * *"
     assert cfg.testing_triage_cron == "*/11 * * * *"
+    assert cfg.testing_triage_model_url == "http://openclaw-ollama:11434"
+    assert cfg.testing_triage_model == "local-model"
+    assert cfg.testing_triage_model_timeout_sec == 33.5

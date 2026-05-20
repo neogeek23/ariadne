@@ -32,7 +32,14 @@ from .services.nextcloud import nextcloud
 from .services.opensearch_prune import prune_indices
 from .services.platform_quality_probe import platform_quality_probe
 from .services.pod_cleaner import clean_finished_pods
-from .services.testing_triage import TRIAGE_EVENT_TYPE, collect_testing_triage, latest_testing_triage_bundle, run_testing_triage
+from .services.testing_triage import (
+    TRIAGE_EVENT_TYPE,
+    collect_testing_triage,
+    latest_testing_triage_bundle,
+    latest_testing_triage_diagnosis,
+    run_testing_triage,
+    run_testing_triage_diagnosis,
+)
 from .services.vault import vault
 from .services.vaultwarden_sync import run_vaultwarden_sync
 from .services.wger import wger

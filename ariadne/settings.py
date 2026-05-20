@@ -19,6 +19,7 @@ from .settings_sections import (
     _portal_group_config,
     _schedule_config,
     _smtp_config,
+    _testing_triage_config,
     _vault_config,
     _vaultwarden_config,
     _wger_config,
@@ -172,6 +173,9 @@ class Settings:
     jenkins_workspace_cleanup_min_age_hours: float
     jenkins_workspace_cleanup_dry_run: bool
     jenkins_workspace_cleanup_max_deletions_per_run: int
+    testing_triage_model_url: str
+    testing_triage_model: str
+    testing_triage_model_timeout_sec: float
 
     vaultwarden_namespace: str
     vaultwarden_pod_label: str
@@ -264,6 +268,7 @@ class Settings:
         platform_quality_probe_cfg = _platform_quality_probe_config()
         jenkins_build_weather_cfg = _jenkins_build_weather_config()
         jenkins_workspace_cleanup_cfg = _jenkins_workspace_cleanup_config()
+        testing_triage_cfg = _testing_triage_config()
         vaultwarden_cfg = _vaultwarden_config()
         schedule_cfg = _schedule_config()
         cluster_cfg = _cluster_state_config()
@@ -306,6 +311,7 @@ class Settings:
             **platform_quality_probe_cfg,
             **jenkins_build_weather_cfg,
             **jenkins_workspace_cleanup_cfg,
+            **testing_triage_cfg,
             **vaultwarden_cfg,
             **schedule_cfg,
             **cluster_cfg,

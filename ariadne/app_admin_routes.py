@@ -181,6 +181,42 @@ def _register_admin_routes(app: FastAPI, require_auth: Callable, deps: Callable[
         module.storage.record_event(module.TRIAGE_EVENT_TYPE, bundle)
         return JSONResponse(bundle)
 
+    @app.get("/api/admin/testing/triage/diagnosis/latest")
+    def get_testing_triage_diagnosis(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Return the latest local-model testing triage diagnosis."""
+
+        module = deps()
+        module._require_admin(ctx)
+        diagnosis = module.latest_testing_triage_diagnosis(module.storage)
+        if not diagnosis:
+            raise HTTPException(status_code=404, detail="testing triage diagnosis unavailable")
+        return JSONResponse(diagnosis)
+
+    @app.get("/api/internal/testing/triage/diagnosis/latest")
+    def get_testing_triage_diagnosis_internal() -> JSONResponse:
+        """Return the latest local-model diagnosis for trusted internal callers."""
+
+        module = deps()
+        diagnosis = module.latest_testing_triage_diagnosis(module.storage)
+        if not diagnosis:
+            raise HTTPException(status_code=404, detail="testing triage diagnosis unavailable")
+        return JSONResponse(diagnosis)
+
+    @app.post("/api/admin/testing/triage/diagnosis/run")
+    def run_testing_triage_diagnosis(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Collect evidence and run the local model testing diagnosis."""
+
+        module = deps()
+        module._require_admin(ctx)
+        return JSONResponse(module.run_testing_triage_diagnosis(module.storage))
+
+    @app.post("/api/internal/testing/triage/diagnosis/run")
+    def run_testing_triage_diagnosis_internal() -> JSONResponse:
+        """Collect evidence and run local model diagnosis for trusted internal callers."""
+
+        module = deps()
+        return JSONResponse(module.run_testing_triage_diagnosis(module.storage))
+
     @app.post("/api/admin/access/requests/{username}/approve")
     async def approve_access_request(
         username: str,
