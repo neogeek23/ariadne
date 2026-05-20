@@ -31,6 +31,24 @@ _JENKINS_TREE = (
 _MAX_JENKINS_LOG_LINES = 80
 _MAX_JENKINS_LOG_CHARS = 12000
 _MAX_EVIDENCE_ITEMS = 12
+_IN_SCOPE_TEST_SUITES = frozenset(
+    {
+        "ananke",
+        "ariadne",
+        "atlasbot",
+        "bstein_home",
+        "data_prepper",
+        "metis",
+        "pegasus",
+        "soteria",
+        "titan_iac",
+    }
+)
+_TEST_SUITE_ALIASES = {
+    "bstein-dev-home": "bstein_home",
+    "data-prepper": "data_prepper",
+    "titan-iac": "titan_iac",
+}
 
 
 @dataclass(frozen=True)
@@ -217,7 +235,7 @@ def _quality_signals(errors: list[str]) -> dict[str, Any]:
     return {
         name: {
             "query": query,
-            "items": _vm_items(query, errors),
+            "items": _scope_quality_items(_vm_items(query, errors)),
         }
         for name, query in queries.items()
     }
@@ -262,7 +280,8 @@ def _jenkins_signals(errors: list[str]) -> dict[str, Any]:
     except Exception as exc:
         errors.append(f"jenkins: {exc}")
         return {"failed_builds": []}
-    failed = [job for job in jobs if job.get("status") in {"failure", "running", "unknown"}]
+    scoped_jobs = [job for job in jobs if _suite_in_scope(job.get("job"))]
+    failed = [job for job in scoped_jobs if job.get("status") in {"failure", "running", "unknown"}]
     failed.sort(key=lambda item: -(item.get("last_run_ts") or 0))
     for job in failed[:3]:
         _attach_jenkins_log_tail(job, errors)
@@ -372,7 +391,7 @@ def _summary(
     jenkins: dict[str, Any],
     errors: list[str],
 ) -> dict[str, Any]:
-    failed_suites = sorted(_failed_suites(quality))
+    failed_suites = sorted(_failed_suites(quality) | _jenkins_suites(jenkins))
     problem_count = (
         len(cluster.get("flux_not_ready") or [])
         + len(cluster.get("pod_issues") or [])
@@ -399,8 +418,44 @@ def _failed_suites(quality: dict[str, Any]) -> set[str]:
             labels = item.get("labels") if isinstance(item, dict) else {}
             suite = labels.get("suite") if isinstance(labels, dict) else None
             if isinstance(suite, str) and suite:
-                suites.add(suite)
+                canonical = _canonical_suite_name(suite)
+                if canonical in _IN_SCOPE_TEST_SUITES:
+                    suites.add(canonical)
     return suites
+
+
+def _jenkins_suites(jenkins: dict[str, Any]) -> set[str]:
+    suites: set[str] = set()
+    for item in jenkins.get("failed_builds") or []:
+        if not isinstance(item, dict):
+            continue
+        canonical = _canonical_suite_name(item.get("job"))
+        if canonical in _IN_SCOPE_TEST_SUITES:
+            suites.add(canonical)
+    return suites
+
+
+def _scope_quality_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item for item in items if _quality_item_in_scope(item)]
+
+
+def _quality_item_in_scope(item: dict[str, Any]) -> bool:
+    labels = item.get("labels") if isinstance(item, dict) else {}
+    if not isinstance(labels, dict):
+        return True
+    raw_suite = labels.get("suite") or labels.get("exported_job") or labels.get("job")
+    return _suite_in_scope(raw_suite) if raw_suite else True
+
+
+def _suite_in_scope(value: Any) -> bool:
+    return _canonical_suite_name(value) in _IN_SCOPE_TEST_SUITES
+
+
+def _canonical_suite_name(value: Any) -> str:
+    name = str(value or "").strip().lower()
+    if "/" in name:
+        name = name.rsplit("/", 1)[-1]
+    return _TEST_SUITE_ALIASES.get(name, name.replace("-", "_"))
 
 
 def _render_markdown(bundle: dict[str, Any]) -> str:
