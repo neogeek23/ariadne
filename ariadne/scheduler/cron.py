@@ -103,7 +103,11 @@ class CronScheduler:
             if state.task_name not in known_tasks:
                 continue
             last_finished = state.last_finished_at or state.last_started_at
-            last_success = last_finished if state.last_status == "ok" else None
+            last_success = (
+                last_finished
+                if state.last_status == "ok"
+                else self._latest_successful_task_run_at(state.task_name)
+            )
             if state.last_status == "ok":
                 ok: bool | None = True
             elif state.last_status == "error":
@@ -119,6 +123,18 @@ class CronScheduler:
                 else None,
                 ok,
             )
+
+    def _latest_successful_task_run_at(self, task_name: str) -> datetime | None:
+        try:
+            return self._storage.latest_successful_task_run_at(task_name)
+        except AttributeError:
+            return None
+        except Exception as exc:
+            self._logger.warning(
+                "schedule success hydration failed",
+                extra={"event": "schedule_success_hydration_error", "task": task_name, "detail": str(exc)},
+            )
+            return None
 
     def _execute_task(self, task: CronTask) -> None:
         started = datetime.now(timezone.utc)

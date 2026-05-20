@@ -156,6 +156,7 @@ def test_scheduler_hydration_logs_storage_errors(monkeypatch) -> None:
 
 def test_scheduler_hydration_records_error_and_unknown_statuses(monkeypatch) -> None:
     finished = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    earlier_success = datetime(2025, 12, 31, 12, 0, tzinfo=timezone.utc)
 
     class StatusStorage(DummyStorage):
         def list_schedule_states(self):
@@ -182,6 +183,11 @@ def test_scheduler_hydration_records_error_and_unknown_statuses(monkeypatch) -> 
                 ),
             ]
 
+        def latest_successful_task_run_at(self, task_name):
+            if task_name == "failed-task":
+                return earlier_success
+            return None
+
     recorded = []
     monkeypatch.setattr("ariadne.scheduler.cron.record_schedule_state", lambda *args: recorded.append(args))
 
@@ -194,10 +200,46 @@ def test_scheduler_hydration_records_error_and_unknown_statuses(monkeypatch) -> 
 
     failed = next(item for item in recorded if item[0] == "failed-task")
     pending = next(item for item in recorded if item[0] == "pending-task")
-    assert failed[2] is None
+    assert failed[2] == earlier_success.timestamp()
     assert failed[4] is False
     assert pending[3] is None
     assert pending[4] is None
+
+
+def test_scheduler_hydration_logs_success_lookup_errors(monkeypatch) -> None:
+    finished = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    class BrokenSuccessStorage(DummyStorage):
+        def list_schedule_states(self):
+            return [
+                ScheduleState(
+                    task_name="failed-task",
+                    cron_expr="*/5 * * * *",
+                    last_started_at=finished,
+                    last_finished_at=finished,
+                    last_status="error",
+                    last_error="boom",
+                    last_duration_ms=100,
+                    next_run_at=None,
+                ),
+            ]
+
+        def latest_successful_task_run_at(self, task_name):
+            raise RuntimeError(f"{task_name} lookup failed")
+
+    warnings = []
+    recorded = []
+    scheduler = CronScheduler(BrokenSuccessStorage(), tick_sec=0.01)
+    scheduler.add_task("failed-task", "*/5 * * * *", lambda: None)
+    monkeypatch.setattr(scheduler._logger, "warning", lambda *args, **kwargs: warnings.append((args, kwargs)))
+    monkeypatch.setattr("ariadne.scheduler.cron.record_schedule_state", lambda *args: recorded.append(args))
+
+    scheduler._hydrate_schedule_metrics()
+
+    assert warnings
+    assert warnings[0][1]["extra"]["event"] == "schedule_success_hydration_error"
+    failed = next(item for item in recorded if item[0] == "failed-task")
+    assert failed[2] is None
 
 
 def test_compute_next_handles_naive_timestamp() -> None:

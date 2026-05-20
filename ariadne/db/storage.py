@@ -294,6 +294,26 @@ class Storage:
             )
         return states
 
+    def latest_successful_task_run_at(self, task: str) -> datetime | None:
+        """Return the latest successful finish time for a recorded task."""
+
+        row = self._db.fetchone(
+            """
+            SELECT finished_at
+            FROM ariadne_task_runs
+            WHERE task = %s
+              AND status = 'ok'
+              AND finished_at IS NOT NULL
+            ORDER BY finished_at DESC
+            LIMIT 1
+            """,
+            (task,),
+        )
+        if not row:
+            return None
+        finished_at = row.get("finished_at")
+        return finished_at if isinstance(finished_at, datetime) else None
+
     def record_cluster_state(self, snapshot: dict[str, Any]) -> None:
         payload = json.dumps(snapshot, ensure_ascii=True)
         self._db.execute(

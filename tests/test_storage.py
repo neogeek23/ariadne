@@ -370,6 +370,24 @@ def test_list_schedule_states_returns_valid_rows() -> None:
     assert states[0].last_status == "ok"
 
 
+def test_latest_successful_task_run_at_returns_finished_time() -> None:
+    now = datetime.now()
+    db = DummyDB(row={"finished_at": now})
+    storage = Storage(db)
+
+    assert storage.latest_successful_task_run_at("schedule.nightly") == now
+
+
+def test_latest_successful_task_run_at_handles_missing_or_invalid_row() -> None:
+    db = DummyDB()
+    storage = Storage(db)
+
+    assert storage.latest_successful_task_run_at("schedule.nightly") is None
+
+    db.row = {"finished_at": "not a datetime"}
+    assert storage.latest_successful_task_run_at("schedule.nightly") is None
+
+
 def test_record_cluster_state_executes() -> None:
     db = DummyDB()
     storage = Storage(db)
