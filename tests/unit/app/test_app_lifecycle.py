@@ -42,6 +42,7 @@ def test_startup_registers_metis_watch(monkeypatch) -> None:
     assert any(name == "schedule.platform_quality_suite_probe" for name, _cron in tasks)
     assert any(name == "schedule.jenkins_build_weather" for name, _cron in tasks)
     assert any(name == "schedule.jenkins_workspace_cleanup" for name, _cron in tasks)
+    assert any(name == "schedule.testing_triage" for name, _cron in tasks)
 
 def test_record_event_handles_exception(monkeypatch) -> None:
     monkeypatch.setattr(app_module.storage, "record_event", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fail")))

@@ -295,6 +295,10 @@ def _schedule_config() -> dict[str, Any]:
             "ARIADNE_SCHEDULE_JENKINS_WORKSPACE_CLEANUP",
             "45 */6 * * *",
         ),
+        "testing_triage_cron": _env(
+            "ARIADNE_SCHEDULE_TESTING_TRIAGE",
+            "*/15 * * * *",
+        ),
     }
 
 

@@ -213,6 +213,47 @@ def test_cluster_state_routes_report_unavailable(monkeypatch) -> None:
     assert admin_resp.status_code == 404
     assert internal_resp.status_code == 404
 
+def test_testing_triage_routes(monkeypatch) -> None:
+    ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
+    client = _client(monkeypatch, ctx)
+    bundle = {"kind": "testing_triage_bundle", "summary": {"status": "ok"}}
+    recorded = []
+
+    monkeypatch.setattr(app_module, "latest_testing_triage_bundle", lambda _storage: bundle)
+    monkeypatch.setattr(app_module, "collect_testing_triage", lambda _storage: bundle)
+    monkeypatch.setattr(app_module.storage, "record_event", lambda event, detail: recorded.append((event, detail)))
+
+    admin_latest = client.get(
+        "/api/admin/testing/triage/latest",
+        headers={"Authorization": "Bearer token"},
+    )
+    internal_latest = client.get("/api/internal/testing/triage/latest")
+    admin_collect = client.post(
+        "/api/admin/testing/triage/collect",
+        headers={"Authorization": "Bearer token"},
+    )
+    internal_collect = client.post("/api/internal/testing/triage/collect")
+
+    assert admin_latest.status_code == 200
+    assert internal_latest.status_code == 200
+    assert admin_collect.status_code == 200
+    assert internal_collect.status_code == 200
+    assert recorded[0][0] == app_module.TRIAGE_EVENT_TYPE
+
+def test_testing_triage_latest_unavailable(monkeypatch) -> None:
+    ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
+    client = _client(monkeypatch, ctx)
+    monkeypatch.setattr(app_module, "latest_testing_triage_bundle", lambda _storage: None)
+
+    admin_resp = client.get(
+        "/api/admin/testing/triage/latest",
+        headers={"Authorization": "Bearer token"},
+    )
+    internal_resp = client.get("/api/internal/testing/triage/latest")
+
+    assert admin_resp.status_code == 404
+    assert internal_resp.status_code == 404
+
 def test_access_request_approve(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)

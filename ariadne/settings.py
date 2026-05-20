@@ -240,6 +240,7 @@ class Settings:
     platform_quality_suite_probe_cron: str
     jenkins_build_weather_cron: str
     jenkins_workspace_cleanup_cron: str
+    testing_triage_cron: str
 
     opensearch_url: str
     opensearch_limit_bytes: int

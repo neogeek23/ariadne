@@ -32,6 +32,7 @@ from .services.nextcloud import nextcloud
 from .services.opensearch_prune import prune_indices
 from .services.platform_quality_probe import platform_quality_probe
 from .services.pod_cleaner import clean_finished_pods
+from .services.testing_triage import TRIAGE_EVENT_TYPE, collect_testing_triage, latest_testing_triage_bundle, run_testing_triage
 from .services.vault import vault
 from .services.vaultwarden_sync import run_vaultwarden_sync
 from .services.wger import wger
@@ -175,6 +176,7 @@ def _startup() -> None:
     )
     scheduler.add_task("schedule.jenkins_build_weather", settings.jenkins_build_weather_cron, collect_jenkins_build_weather)
     scheduler.add_task("schedule.jenkins_workspace_cleanup", settings.jenkins_workspace_cleanup_cron, cleanup_jenkins_workspace_storage)
+    scheduler.add_task("schedule.testing_triage", settings.testing_triage_cron, lambda: run_testing_triage(storage))
     scheduler.add_task("schedule.vault_k8s_auth", settings.vault_k8s_auth_cron, lambda: vault.sync_k8s_auth(wait=True))
     scheduler.add_task("schedule.vault_oidc", settings.vault_oidc_cron, lambda: vault.sync_oidc(wait=True))
     scheduler.add_task("schedule.comms_guest_name", settings.comms_guest_name_cron, lambda: comms.run_guest_name_randomizer(wait=True))
@@ -207,6 +209,7 @@ def _startup() -> None:
             "jenkins_workspace_cleanup_cron": settings.jenkins_workspace_cleanup_cron,
             "jenkins_workspace_cleanup_dry_run": settings.jenkins_workspace_cleanup_dry_run,
             "jenkins_workspace_cleanup_max_deletions_per_run": settings.jenkins_workspace_cleanup_max_deletions_per_run,
+            "testing_triage_cron": settings.testing_triage_cron,
             "vault_k8s_auth_cron": settings.vault_k8s_auth_cron,
             "vault_oidc_cron": settings.vault_oidc_cron,
             "comms_guest_name_cron": settings.comms_guest_name_cron,

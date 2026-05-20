@@ -141,6 +141,46 @@ def _register_admin_routes(app: FastAPI, require_auth: Callable, deps: Callable[
             raise HTTPException(status_code=404, detail="cluster state unavailable")
         return JSONResponse(snapshot)
 
+    @app.get("/api/admin/testing/triage/latest")
+    def get_testing_triage(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Return the latest OpenClaw-ready testing triage bundle."""
+
+        module = deps()
+        module._require_admin(ctx)
+        bundle = module.latest_testing_triage_bundle(module.storage)
+        if not bundle:
+            raise HTTPException(status_code=404, detail="testing triage unavailable")
+        return JSONResponse(bundle)
+
+    @app.get("/api/internal/testing/triage/latest")
+    def get_testing_triage_internal() -> JSONResponse:
+        """Return the latest testing triage bundle for trusted internal callers."""
+
+        module = deps()
+        bundle = module.latest_testing_triage_bundle(module.storage)
+        if not bundle:
+            raise HTTPException(status_code=404, detail="testing triage unavailable")
+        return JSONResponse(bundle)
+
+    @app.post("/api/admin/testing/triage/collect")
+    def collect_testing_triage(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Collect, store, and return a fresh testing triage evidence bundle."""
+
+        module = deps()
+        module._require_admin(ctx)
+        bundle = module.collect_testing_triage(module.storage)
+        module.storage.record_event(module.TRIAGE_EVENT_TYPE, bundle)
+        return JSONResponse(bundle)
+
+    @app.post("/api/internal/testing/triage/collect")
+    def collect_testing_triage_internal() -> JSONResponse:
+        """Collect, store, and return a fresh bundle for trusted internal callers."""
+
+        module = deps()
+        bundle = module.collect_testing_triage(module.storage)
+        module.storage.record_event(module.TRIAGE_EVENT_TYPE, bundle)
+        return JSONResponse(bundle)
+
     @app.post("/api/admin/access/requests/{username}/approve")
     async def approve_access_request(
         username: str,
