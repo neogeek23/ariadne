@@ -261,6 +261,48 @@ def test_diagnosis_from_model_coerces_fallback_values(monkeypatch) -> None:
     assert diagnosis["unknowns"] == ["existing_unknown", "parse warning"]
 
 
+def test_diagnosis_from_model_rejects_non_english_and_out_of_scope_jobs(monkeypatch) -> None:
+    monkeypatch.setattr(testing_triage_diagnosis, "settings", SettingsStub(testing_triage_model="triage-model"))
+    diagnosis = testing_triage_diagnosis._diagnosis_from_model(  # noqa: SLF001
+        {
+            "generated_at": "bundle-time",
+            "summary": {
+                "status": "needs_attention",
+                "problem_count": 2,
+                "failed_suites": ["titan_iac"],
+            },
+            "unknowns": [],
+        },
+        {
+            "headline": "多项目持续集成状态更新",
+            "root_cause": "arcanagon is stale and titan_iac failed.",
+            "blast_radius": "arcanagon and titan_iac",
+            "confidence": "high",
+            "needs_human": True,
+            "next_actions": [
+                "检查 titan_iac logs.",
+                "Review arcanagon logs.",
+                "Review titan_iac logs.",
+            ],
+            "evidence_refs": [
+                "https://ci.bstein.dev/job/arcanagon/1/consoleText",
+                "https://ci.bstein.dev/job/titan-iac/463/consoleText",
+            ],
+        },
+        "raw response",
+        None,
+    )
+
+    assert diagnosis["diagnosis"]["headline"] == "Testing triage needs review."
+    assert diagnosis["diagnosis"]["root_cause"] == "Evidence is insufficient for a confident root cause."
+    assert diagnosis["diagnosis"]["blast_radius"] == "titan_iac"
+    assert diagnosis["diagnosis"]["next_actions"] == ["Review titan_iac logs."]
+    assert diagnosis["diagnosis"]["evidence_refs"] == ["https://ci.bstein.dev/job/titan-iac/463/consoleText"]
+    assert "model_headline_non_english" in diagnosis["unknowns"]
+    assert "model_root_cause_out_of_scope" in diagnosis["unknowns"]
+    assert "model_evidence_refs_out_of_scope" in diagnosis["unknowns"]
+
+
 def test_default_evidence_refs_include_failed_suites() -> None:
     refs = testing_triage_diagnosis._default_evidence_refs(  # noqa: SLF001
         {"status": "needs_attention", "problem_count": 3, "failed_suites": ["a", "b", "c", "d", "e", "f", "g"]}
