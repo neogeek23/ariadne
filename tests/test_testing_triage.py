@@ -420,10 +420,10 @@ def test_jenkins_signals_handles_disabled_and_failures(monkeypatch) -> None:
 
 def test_jenkins_signals_attaches_recent_failed_builds(monkeypatch) -> None:
     jobs = [
-        {"job": "old", "status": "failure", "last_run_ts": 1},
-        {"job": "ok", "status": "success", "last_run_ts": 5},
-        {"job": "running", "status": "running", "last_run_ts": 10},
-        {"job": "unknown", "status": "unknown", "last_run_ts": 3},
+        {"job": "ariadne", "status": "failure", "last_run_ts": 1},
+        {"job": "pegasus", "status": "success", "last_run_ts": 5},
+        {"job": "soteria", "status": "running", "last_run_ts": 10},
+        {"job": "metis", "status": "unknown", "last_run_ts": 3},
     ]
     attached: list[str] = []
     monkeypatch.setattr(testing_triage, "settings", SettingsStub(jenkins_base_url="http://jenkins"))
@@ -432,8 +432,8 @@ def test_jenkins_signals_attaches_recent_failed_builds(monkeypatch) -> None:
 
     signals = testing_triage._jenkins_signals([])  # noqa: SLF001
 
-    assert [item["job"] for item in signals["failed_builds"]] == ["running", "unknown", "old"]
-    assert attached == ["running", "unknown", "old"]
+    assert [item["job"] for item in signals["failed_builds"]] == ["soteria", "metis", "ariadne"]
+    assert attached == ["soteria", "metis", "ariadne"]
 
 
 def test_jenkins_signals_filters_to_in_scope_suite_jobs(monkeypatch) -> None:
