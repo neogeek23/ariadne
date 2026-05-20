@@ -111,7 +111,9 @@ def test_diagnose_testing_triage_calls_local_ollama(monkeypatch) -> None:
     assert captured["url"] == "http://ollama/api/generate"
     assert captured["timeout"] == 3.0
     assert captured["request"]["model"] == "tiny-model"
-    assert captured["request"]["format"] == "json"
+    assert captured["request"]["format"]["additionalProperties"] is False
+    assert "headline" in captured["request"]["format"]["required"]
+    assert "Do not include keys named pipelines" in captured["request"]["prompt"]
     assert diagnosis["kind"] == "testing_triage_diagnosis"
     assert diagnosis["status"] == "needs_attention"
     assert diagnosis["diagnosis"]["confidence"] == "medium"
