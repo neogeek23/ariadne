@@ -70,6 +70,18 @@ def test_game_mode_ignores_invalid_workloads_and_fallback_replicas(monkeypatch) 
     assert status["workloads"][0]["desired_replicas"] is None
 
 
+def test_game_mode_status_uses_current_when_desired_missing(monkeypatch) -> None:
+    monkeypatch.setattr(game_mode_module, "settings", _settings())
+    monkeypatch.setattr(game_mode_module, "get_json", lambda _path: {"spec": {}, "status": {"replicas": 0}})
+    monkeypatch.setattr(game_mode_module, "set_game_mode_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(game_mode_module, "set_game_mode_managed_replicas", lambda *args, **kwargs: None)
+
+    status = GameModeService().status()
+
+    assert status["active"] is True
+    assert status["workloads"][0]["effective_replicas"] == 0
+
+
 def test_game_mode_rejects_unsupported_kind(monkeypatch) -> None:
     monkeypatch.setattr(game_mode_module, "settings", _settings([{"kind": "Job", "namespace": "x", "name": "y"}]))
     monkeypatch.setattr(game_mode_module, "record_game_mode_transition", lambda *args, **kwargs: None)

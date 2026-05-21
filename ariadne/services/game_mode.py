@@ -81,7 +81,8 @@ class GameModeService:
         workloads: list[dict[str, Any]] = []
         for workload in self._workloads():
             desired, current = self._replicas(workload)
-            set_game_mode_managed_replicas(workload.namespace, workload.name, desired)
+            effective = desired if desired is not None else current
+            set_game_mode_managed_replicas(workload.namespace, workload.name, effective)
             workloads.append(
                 {
                     "kind": workload.kind,
@@ -89,11 +90,12 @@ class GameModeService:
                     "name": workload.name,
                     "desired_replicas": desired,
                     "current_replicas": current,
+                    "effective_replicas": effective,
                     "restore_replicas": workload.restore_replicas,
                 }
             )
 
-        active = bool(workloads) and all(item["desired_replicas"] == 0 for item in workloads)
+        active = bool(workloads) and all(item["effective_replicas"] == 0 for item in workloads)
         game = self._current_game or "unknown"
         set_game_mode_state(settings.game_mode_node_name, game, active)
         return {"status": "active" if active else "idle", "active": active, "node": settings.game_mode_node_name, "game": game, "workloads": workloads}
