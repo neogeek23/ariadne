@@ -1,1 +1,3 @@
 # path	reason
+ariadne/app_game_routes.py	FastAPI route registration for Wolf and game-mode endpoints.
+tests/unit/app/test_app_game_routes.py	Wolf/game-mode route tests share fixtures and route-client setup.
