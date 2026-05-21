@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from html import escape
+import ipaddress
 import secrets
 from typing import Any, Callable
 
@@ -10,12 +11,187 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from .auth.keycloak import AuthContext
 from .db.storage import TaskRunRecord
+from .metrics.metrics import (
+    record_game_stream_firewall_unlock,
+    record_game_stream_pairing_attempt,
+    set_game_stream_firewall_active_unlocks,
+)
 from .utils.errors import safe_error_detail
 
 
 def _game_from_payload(payload: dict[str, Any]) -> str:
     game = payload.get("game") if isinstance(payload, dict) else None
     return str(game).strip() if isinstance(game, str) and game.strip() else "wolf"
+
+
+def _clean_ip(value: Any) -> str:
+    text = str(value or "").split(",", 1)[0].strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="missing ip")
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid ip")
+
+
+def _source_ip(request: Request) -> str:
+    for header in ("x-portal-client-ip", "x-forwarded-for", "x-real-ip"):
+        value = request.headers.get(header)
+        if value:
+            return _clean_ip(value)
+    return _clean_ip(request.client.host if request.client else "")
+
+
+def _is_game_stream_admin(module: Any, ctx: AuthContext) -> bool:
+    groups = {group.strip().lstrip("/") for group in ctx.groups if isinstance(group, str)}
+    admin_group = str(module.settings.game_stream_admin_group or "").strip().lstrip("/")
+    return bool((ctx.username and ctx.username in module.settings.portal_admin_users) or (admin_group and admin_group in groups))
+
+
+def _require_game_stream_access(module: Any, ctx: AuthContext) -> dict[str, Any]:
+    profile = module.game_stream_profiles.profile_for(ctx.username or "", ctx.groups)
+    if not profile.get("allowed"):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return profile
+
+
+def _safe_wolf_call(fn: Callable[[], dict[str, Any]], fallback_key: str) -> dict[str, Any]:
+    try:
+        return fn()
+    except Exception as exc:
+        return {"success": False, fallback_key: [], "error": safe_error_detail(exc, "wolf api unavailable")}
+
+
+def _as_list(payload: dict[str, Any], keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _client_name(client: dict[str, Any], fallback: str) -> str:
+    for key in ("name", "hostname", "app_state_folder", "client_name", "device_name"):
+        value = client.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    client_id = str(client.get("client_id") or client.get("uuid") or fallback)
+    return f"paired-{client_id[-6:]}" if client_id else fallback
+
+
+def _summarize_clients(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    clients = _as_list(payload, ("clients", "data"))
+    summary: list[dict[str, Any]] = []
+    for idx, client in enumerate(clients, start=1):
+        client_id = str(client.get("client_id") or client.get("uuid") or client.get("id") or "")
+        summary.append({"id": client_id, "name": _client_name(client, f"paired-{idx}"), "raw": client})
+    return summary
+
+
+def _pending_secret(request_item: dict[str, Any]) -> str:
+    for key in ("pair_secret", "pairSecret", "secret", "id"):
+        value = request_item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _pending_ip(request_item: dict[str, Any]) -> str:
+    for key in ("client_ip", "clientIp", "ip", "address", "remote_address"):
+        value = request_item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.split(":", 1)[0].strip()
+    return ""
+
+
+def _summarize_pending(payload: dict[str, Any], source_ip: str | None = None, include_secrets: bool = True) -> list[dict[str, Any]]:
+    requests = _as_list(payload, ("requests", "pending", "data"))
+    summary: list[dict[str, Any]] = []
+    for idx, request_item in enumerate(requests, start=1):
+        client_ip = _pending_ip(request_item)
+        if source_ip and client_ip and client_ip != source_ip:
+            continue
+        pair_secret = _pending_secret(request_item)
+        item = {
+            "name": _client_name(request_item, f"pending-{idx}"),
+            "client_ip": client_ip,
+            "raw": request_item,
+        }
+        if include_secrets:
+            item["pair_secret"] = pair_secret
+        summary.append(item)
+    return summary
+
+
+def _gpu_priority(game_mode: dict[str, Any]) -> str:
+    if game_mode.get("active"):
+        return "wolf"
+    workloads = game_mode.get("workloads") if isinstance(game_mode.get("workloads"), list) else []
+    effective = [
+        item.get("effective_replicas")
+        for item in workloads
+        if isinstance(item, dict) and isinstance(item.get("effective_replicas"), int)
+    ]
+    if not effective:
+        return "unknown"
+    if any(value == 0 for value in effective) and any(value > 0 for value in effective):
+        return "mixed"
+    return "ai"
+
+
+def _status_snapshot(module: Any, profile: dict[str, Any], can_control_gpu: bool, source_ip: str | None = None) -> dict[str, Any]:
+    try:
+        game_mode = module.game_mode.status()
+    except Exception as exc:
+        game_mode = {"status": "unavailable", "active": False, "error": safe_error_detail(exc, "failed to load game mode status")}
+
+    if module.wolf_api.enabled():
+        clients_raw = _safe_wolf_call(module.wolf_api.clients, "clients")
+        pending_raw = _safe_wolf_call(module.wolf_api.pending_pair_requests, "requests")
+        sessions_raw = _safe_wolf_call(module.wolf_api.sessions, "sessions")
+        apps_raw = _safe_wolf_call(module.wolf_api.apps, "apps")
+    else:
+        disabled = {"success": False, "error": "wolf api not configured"}
+        clients_raw = {**disabled, "clients": []}
+        pending_raw = {**disabled, "requests": []}
+        sessions_raw = {**disabled, "sessions": []}
+        apps_raw = {**disabled, "apps": []}
+
+    firewall = {"success": False, "enabled": module.wolf_gatekeeper.enabled(), "active_unlocks": []}
+    if module.wolf_gatekeeper.enabled():
+        firewall = _safe_wolf_call(module.wolf_gatekeeper.status, "active_unlocks")
+        active_unlocks = firewall.get("active_unlocks")
+        if isinstance(active_unlocks, list):
+            set_game_stream_firewall_active_unlocks(len(active_unlocks))
+
+    pending = _summarize_pending(pending_raw, source_ip=source_ip, include_secrets=True)
+    return {
+        "profile": profile,
+        "can_control_gpu": can_control_gpu,
+        "moonlight": {
+            "host": module.settings.game_stream_moonlight_host,
+            "ports": {
+                "tcp": [47984, 47989, 48010],
+                "udp": [47999, 48100, 48200],
+            },
+            "unlock_ttl_seconds": module.settings.game_stream_firewall_unlock_ttl_sec,
+            "source_ip": source_ip or "",
+        },
+        "gpu": {"priority": _gpu_priority(game_mode), "game_mode": game_mode},
+        "wolf": {
+            "api_enabled": module.wolf_api.enabled(),
+            "clients": _summarize_clients(clients_raw),
+            "pending_pair_requests": pending,
+            "sessions": _as_list(sessions_raw, ("sessions", "data")),
+            "apps": _as_list(apps_raw, ("apps", "data")),
+            "errors": [
+                payload.get("error")
+                for payload in (clients_raw, pending_raw, sessions_raw, apps_raw)
+                if isinstance(payload.get("error"), str)
+            ],
+        },
+        "firewall": firewall,
+    }
 
 
 def _record_simple_task(module: Any, task_name: str, started: datetime, status: str, detail: str | None = None) -> None:
@@ -332,6 +508,188 @@ def _register_game_routes(app: FastAPI, require_auth: Callable, deps: Callable[[
 
         module = deps()
         return JSONResponse(module.game_stream_profiles.profile_for(ctx.username or "", ctx.groups))
+
+    @app.get("/api/game-stream/status")
+    def get_game_stream_status(request: Request, ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Return Wolf, Moonlight firewall, and GPU state for game-stream users."""
+
+        module = deps()
+        profile = _require_game_stream_access(module, ctx)
+        source_ip = request.query_params.get("source_ip")
+        clean_source_ip = _clean_ip(source_ip) if source_ip else None
+        return JSONResponse(_status_snapshot(module, profile, _is_game_stream_admin(module, ctx), clean_source_ip))
+
+    @app.get("/api/game-stream/firewall/status")
+    def get_game_stream_firewall_status(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Return the Moonlight firewall allowlist status for game-stream users."""
+
+        module = deps()
+        _require_game_stream_access(module, ctx)
+        if not module.wolf_gatekeeper.enabled():
+            raise HTTPException(status_code=503, detail="wolf gatekeeper not configured")
+        try:
+            result = module.wolf_gatekeeper.status()
+            active_unlocks = result.get("active_unlocks")
+            if isinstance(active_unlocks, list):
+                set_game_stream_firewall_active_unlocks(len(active_unlocks))
+            return JSONResponse(result)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf gatekeeper unavailable"))
+
+    @app.post("/api/game-stream/firewall/unlock")
+    async def unlock_game_stream_firewall(request: Request, ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Temporarily allow the user's current IP to reach Moonlight ports."""
+
+        module = deps()
+        _require_game_stream_access(module, ctx)
+        if not module.wolf_gatekeeper.enabled():
+            record_game_stream_firewall_unlock("error")
+            raise HTTPException(status_code=503, detail="wolf gatekeeper not configured")
+
+        payload = await module._read_json_payload(request)
+        ip = _clean_ip(payload.get("ip") or request.query_params.get("source_ip") or _source_ip(request))
+        try:
+            ttl_seconds = int(payload.get("ttl_seconds") or module.settings.game_stream_firewall_unlock_ttl_sec)
+        except (TypeError, ValueError):
+            ttl_seconds = module.settings.game_stream_firewall_unlock_ttl_sec
+        ttl_seconds = max(60, min(ttl_seconds, module.settings.game_stream_firewall_unlock_ttl_sec))
+
+        try:
+            result = module.wolf_gatekeeper.unlock(ip, ttl_seconds, ctx.username or "unknown", ctx.username or None)
+            record_game_stream_firewall_unlock("ok")
+            module._record_event("game_stream_firewall_unlock", {"actor": ctx.username or "", "ip": ip, "ttl_seconds": ttl_seconds})
+            return JSONResponse(result)
+        except Exception as exc:
+            record_game_stream_firewall_unlock("error")
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf gatekeeper unlock failed"))
+
+    @app.post("/api/admin/game-stream/firewall/unlock")
+    async def admin_unlock_game_stream_firewall(request: Request, ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Temporarily allow any requested IP to reach Moonlight ports."""
+
+        module = deps()
+        module._require_admin(ctx)
+        if not module.wolf_gatekeeper.enabled():
+            record_game_stream_firewall_unlock("error")
+            raise HTTPException(status_code=503, detail="wolf gatekeeper not configured")
+
+        payload = await module._read_json_payload(request)
+        ip = _clean_ip(payload.get("ip"))
+        try:
+            ttl_seconds = int(payload.get("ttl_seconds") or module.settings.game_stream_firewall_unlock_ttl_sec)
+        except (TypeError, ValueError):
+            ttl_seconds = module.settings.game_stream_firewall_unlock_ttl_sec
+        ttl_seconds = max(60, min(ttl_seconds, module.settings.game_stream_firewall_unlock_ttl_sec))
+        target_user = str(payload.get("target_user") or "").strip() or None
+
+        try:
+            result = module.wolf_gatekeeper.unlock(ip, ttl_seconds, ctx.username or "admin", target_user)
+            record_game_stream_firewall_unlock("ok")
+            module._record_event(
+                "game_stream_firewall_admin_unlock",
+                {"actor": ctx.username or "", "target_user": target_user or "", "ip": ip, "ttl_seconds": ttl_seconds},
+            )
+            return JSONResponse(result)
+        except Exception as exc:
+            record_game_stream_firewall_unlock("error")
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf gatekeeper unlock failed"))
+
+    @app.post("/api/game-stream/firewall/revoke")
+    async def revoke_game_stream_firewall(request: Request, ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Remove one Moonlight firewall unlock."""
+
+        module = deps()
+        _require_game_stream_access(module, ctx)
+        if not module.wolf_gatekeeper.enabled():
+            raise HTTPException(status_code=503, detail="wolf gatekeeper not configured")
+        payload = await module._read_json_payload(request)
+        ip = _clean_ip(payload.get("ip") or request.query_params.get("source_ip") or _source_ip(request))
+        try:
+            return JSONResponse(module.wolf_gatekeeper.revoke(ip))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf gatekeeper revoke failed"))
+
+    @app.get("/api/game-stream/pairing/status")
+    def get_game_stream_pairing_status(request: Request, ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Return pending Moonlight pair requests and paired client names."""
+
+        module = deps()
+        _require_game_stream_access(module, ctx)
+        if not module.wolf_api.enabled():
+            raise HTTPException(status_code=503, detail="wolf api not configured")
+        source_ip = request.query_params.get("source_ip")
+        clean_source_ip = _clean_ip(source_ip) if source_ip else None
+        try:
+            pending = module.wolf_api.pending_pair_requests()
+            clients = module.wolf_api.clients()
+            return JSONResponse(
+                {
+                    "pending_pair_requests": _summarize_pending(
+                        pending,
+                        source_ip=None if _is_game_stream_admin(module, ctx) else clean_source_ip,
+                        include_secrets=True,
+                    ),
+                    "clients": _summarize_clients(clients),
+                }
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf api unavailable"))
+
+    @app.get("/api/game-stream/clients")
+    def get_game_stream_clients(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Return paired Moonlight client names for game-stream users."""
+
+        module = deps()
+        _require_game_stream_access(module, ctx)
+        if not module.wolf_api.enabled():
+            raise HTTPException(status_code=503, detail="wolf api not configured")
+        try:
+            return JSONResponse({"clients": _summarize_clients(module.wolf_api.clients())})
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf api unavailable"))
+
+    @app.post("/api/game-stream/pairing/submit-pin")
+    async def submit_game_stream_pairing_pin(request: Request, ctx: AuthContext = Depends(require_auth)) -> JSONResponse:
+        """Pair a pending Moonlight client with the supplied PIN."""
+
+        module = deps()
+        _require_game_stream_access(module, ctx)
+        if not module.wolf_api.enabled():
+            record_game_stream_pairing_attempt("error")
+            raise HTTPException(status_code=503, detail="wolf api not configured")
+
+        payload = await module._read_json_payload(request)
+        pair_secret = str(payload.get("pair_secret") or "").strip()
+        pin = str(payload.get("pin") or "").strip()
+        if not pair_secret:
+            raise HTTPException(status_code=400, detail="missing pair_secret")
+        if not pin:
+            raise HTTPException(status_code=400, detail="missing pin")
+
+        if not _is_game_stream_admin(module, ctx):
+            source_ip = _clean_ip(payload.get("source_ip")) if payload.get("source_ip") else None
+            try:
+                pending = module.wolf_api.pending_pair_requests()
+            except Exception as exc:
+                record_game_stream_pairing_attempt("error")
+                raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf api unavailable"))
+            allowed = False
+            for item in _summarize_pending(pending, source_ip=source_ip, include_secrets=True):
+                if item.get("pair_secret") == pair_secret:
+                    allowed = True
+                    break
+            if not allowed:
+                record_game_stream_pairing_attempt("forbidden")
+                raise HTTPException(status_code=403, detail="pair request is not available for this user")
+
+        try:
+            result = module.wolf_api.pair_client(pair_secret, pin)
+            record_game_stream_pairing_attempt("ok")
+            module._record_event("game_stream_pairing", {"actor": ctx.username or "", "status": "ok"})
+            return JSONResponse(result)
+        except Exception as exc:
+            record_game_stream_pairing_attempt("error")
+            raise HTTPException(status_code=502, detail=safe_error_detail(exc, "wolf pairing failed"))
 
     @app.get("/api/admin/game-mode/status")
     def get_game_mode_status(ctx: AuthContext = Depends(require_auth)) -> JSONResponse:

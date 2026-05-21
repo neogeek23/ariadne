@@ -89,6 +89,20 @@ GAME_MODE_LAST_TRANSITION_TS = Gauge(
     "Last Ariadne game mode transition timestamp",
     ["action", "status", "game"],
 )
+GAME_STREAM_FIREWALL_UNLOCKS_TOTAL = Counter(
+    "ariadne_game_stream_firewall_unlocks_total",
+    "Game-stream firewall unlock attempts by status",
+    ["status"],
+)
+GAME_STREAM_FIREWALL_ACTIVE_UNLOCKS = Gauge(
+    "ariadne_game_stream_firewall_active_unlocks",
+    "Active game-stream firewall unlock count reported by the gatekeeper",
+)
+GAME_STREAM_PAIRING_ATTEMPTS_TOTAL = Counter(
+    "ariadne_game_stream_pairing_attempts_total",
+    "Moonlight pairing attempts through Ariadne by status",
+    ["status"],
+)
 
 
 def record_task_run(task: str, status: str, duration_sec: float | None) -> None:
@@ -154,3 +168,22 @@ def set_game_mode_managed_replicas(namespace: str, deployment: str, replicas: in
 
     if replicas is not None:
         GAME_MODE_MANAGED_REPLICAS.labels(namespace=namespace, deployment=deployment).set(replicas)
+
+
+def record_game_stream_firewall_unlock(status: str) -> None:
+    """Increment the game-stream firewall unlock counter."""
+
+    GAME_STREAM_FIREWALL_UNLOCKS_TOTAL.labels(status=status or "unknown").inc()
+
+
+def set_game_stream_firewall_active_unlocks(count: int | None) -> None:
+    """Publish the number of active Moonlight firewall unlocks."""
+
+    if count is not None:
+        GAME_STREAM_FIREWALL_ACTIVE_UNLOCKS.set(count)
+
+
+def record_game_stream_pairing_attempt(status: str) -> None:
+    """Increment the game-stream pairing attempt counter."""
+
+    GAME_STREAM_PAIRING_ATTEMPTS_TOTAL.labels(status=status or "unknown").inc()

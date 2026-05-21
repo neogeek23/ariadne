@@ -47,6 +47,8 @@ from .services.testing_triage import (
 from .services.vault import vault
 from .services.vaultwarden_sync import run_vaultwarden_sync
 from .services.wger import wger
+from .services.wolf_api import wolf_api
+from .services.wolf_gatekeeper import wolf_gatekeeper
 from .settings import settings
 from .utils.http import extract_bearer_token
 from .utils.logging import LogConfig, configure_logging, get_logger

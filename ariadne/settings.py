@@ -237,6 +237,12 @@ class Settings:
     wolf_oidc_base_url: str
     wolf_oidc_vault_path: str
     wolf_oidc_cron: str
+    wolf_api_url: str
+    wolf_api_timeout_sec: float
+    wolf_gatekeeper_url: str
+    wolf_gatekeeper_timeout_sec: float
+    game_stream_firewall_unlock_ttl_sec: int
+    game_stream_moonlight_host: str
     game_stream_user_group: str
     game_stream_admin_group: str
     game_stream_profile_group_prefix: str

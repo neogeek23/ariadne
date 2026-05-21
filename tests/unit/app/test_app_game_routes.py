@@ -1,6 +1,48 @@
 from tests.unit.app.app_route_helpers import *
 
 
+class DummyWolfApi:
+    def __init__(self) -> None:
+        self.paired: list[tuple[str, str]] = []
+
+    def enabled(self) -> bool:
+        return True
+
+    def clients(self):
+        return {"success": True, "clients": [{"client_id": "abc123456", "hostname": "Moonlight Deck"}]}
+
+    def pending_pair_requests(self):
+        return {"success": True, "requests": [{"pair_secret": "secret-1", "client_ip": "1.2.3.4", "hostname": "Laptop"}]}
+
+    def sessions(self):
+        return {"success": True, "sessions": [{"id": "session-1"}]}
+
+    def apps(self):
+        return {"success": True, "apps": [{"name": "Steam"}]}
+
+    def pair_client(self, pair_secret: str, pin: str):
+        self.paired.append((pair_secret, pin))
+        return {"success": True}
+
+
+class DummyGatekeeper:
+    def __init__(self) -> None:
+        self.unlocks: list[tuple[str, int, str, str | None]] = []
+
+    def enabled(self) -> bool:
+        return True
+
+    def status(self):
+        return {"success": True, "active_unlocks": [{"ip": "1.2.3.4", "expires_in_seconds": 300}]}
+
+    def unlock(self, ip: str, ttl_seconds: int, actor: str, target_user: str | None = None):
+        self.unlocks.append((ip, ttl_seconds, actor, target_user))
+        return {"success": True, "ip": ip, "ttl_seconds": ttl_seconds, "target_user": target_user}
+
+    def revoke(self, ip: str):
+        return {"success": True, "revoked": ip}
+
+
 def test_game_stream_dashboard(monkeypatch) -> None:
     ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
     client = _client(monkeypatch, ctx)
@@ -18,6 +60,95 @@ def test_game_stream_profile_me(monkeypatch) -> None:
     resp = client.get("/api/game-stream/me", headers={"Authorization": "Bearer token"})
     assert resp.status_code == 200
     assert resp.json()["allowed"] is True
+
+
+def test_game_stream_status_for_user(monkeypatch) -> None:
+    ctx = AuthContext(username="olya", email="", groups=["game-stream-users"], claims={})
+    client = _client(monkeypatch, ctx)
+    monkeypatch.setattr(app_module, "wolf_api", DummyWolfApi())
+    monkeypatch.setattr(app_module, "wolf_gatekeeper", DummyGatekeeper())
+    monkeypatch.setattr(
+        app_module.game_mode,
+        "status",
+        lambda: {
+            "status": "idle",
+            "active": False,
+            "node": "titan-24",
+            "game": "unknown",
+            "workloads": [{"namespace": "openclaw", "name": "openclaw-ollama", "effective_replicas": 1}],
+        },
+    )
+
+    resp = client.get("/api/game-stream/status?source_ip=1.2.3.4", headers={"Authorization": "Bearer token"})
+    data = resp.json()
+
+    assert resp.status_code == 200
+    assert data["can_control_gpu"] is False
+    assert data["gpu"]["priority"] == "ai"
+    assert data["moonlight"]["host"] == app_module.settings.game_stream_moonlight_host
+    assert data["wolf"]["clients"][0]["name"] == "Moonlight Deck"
+    assert data["wolf"]["pending_pair_requests"][0]["pair_secret"] == "secret-1"
+
+
+def test_game_stream_firewall_unlocks(monkeypatch) -> None:
+    ctx = AuthContext(username="olya", email="", groups=["game-stream-users"], claims={})
+    client = _client(monkeypatch, ctx)
+    gatekeeper = DummyGatekeeper()
+    monkeypatch.setattr(app_module, "wolf_gatekeeper", gatekeeper)
+    monkeypatch.setattr(app_module, "_record_event", lambda *args, **kwargs: None)
+
+    resp = client.post("/api/game-stream/firewall/unlock", headers={"Authorization": "Bearer token"}, json={"ip": "1.2.3.4"})
+
+    assert resp.status_code == 200
+    assert gatekeeper.unlocks == [("1.2.3.4", app_module.settings.game_stream_firewall_unlock_ttl_sec, "olya", "olya")]
+
+
+def test_game_stream_admin_manual_unlock(monkeypatch) -> None:
+    ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
+    client = _client(monkeypatch, ctx)
+    gatekeeper = DummyGatekeeper()
+    monkeypatch.setattr(app_module, "wolf_gatekeeper", gatekeeper)
+    monkeypatch.setattr(app_module, "_record_event", lambda *args, **kwargs: None)
+
+    resp = client.post(
+        "/api/admin/game-stream/firewall/unlock",
+        headers={"Authorization": "Bearer token"},
+        json={"ip": "5.6.7.8", "target_user": "olya"},
+    )
+
+    assert resp.status_code == 200
+    assert gatekeeper.unlocks == [("5.6.7.8", app_module.settings.game_stream_firewall_unlock_ttl_sec, "bstein", "olya")]
+
+
+def test_game_stream_pairing_submit_pin(monkeypatch) -> None:
+    ctx = AuthContext(username="olya", email="", groups=["game-stream-users"], claims={})
+    client = _client(monkeypatch, ctx)
+    wolf = DummyWolfApi()
+    monkeypatch.setattr(app_module, "wolf_api", wolf)
+    monkeypatch.setattr(app_module, "_record_event", lambda *args, **kwargs: None)
+
+    resp = client.post(
+        "/api/game-stream/pairing/submit-pin",
+        headers={"Authorization": "Bearer token"},
+        json={"source_ip": "1.2.3.4", "pair_secret": "secret-1", "pin": "1234"},
+    )
+
+    assert resp.status_code == 200
+    assert wolf.paired == [("secret-1", "1234")]
+
+
+def test_game_stream_pairing_blocks_other_pending_ip(monkeypatch) -> None:
+    ctx = AuthContext(username="olya", email="", groups=["game-stream-users"], claims={})
+    client = _client(monkeypatch, ctx)
+    monkeypatch.setattr(app_module, "wolf_api", DummyWolfApi())
+
+    resp = client.post(
+        "/api/game-stream/pairing/submit-pin",
+        headers={"Authorization": "Bearer token"},
+        json={"source_ip": "5.6.7.8", "pair_secret": "secret-1", "pin": "1234"},
+    )
+
+    assert resp.status_code == 403
 
 
 def test_game_mode_admin_start_and_stop(monkeypatch) -> None:
