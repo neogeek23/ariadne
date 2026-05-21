@@ -153,9 +153,26 @@ def _count_source_files(repo_root: Path) -> int:
     return sum(1 for _ in _iter_source_files(repo_root))
 
 
+def _read_loc_waivers(repo_root: Path) -> set[str]:
+    path = repo_root / "ci" / "loc_hygiene_waivers.tsv"
+    if not path.exists():
+        return set()
+    waived: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        row = line.strip()
+        if not row or row.startswith("#"):
+            continue
+        waived.add(row.split("\t", 1)[0].strip())
+    return waived
+
+
 def _count_source_files_over_limit(repo_root: Path, max_lines: int = 500) -> int:
     count = 0
+    waived = _read_loc_waivers(repo_root)
     for path in _iter_source_files(repo_root):
+        rel = path.relative_to(repo_root).as_posix()
+        if rel in waived:
+            continue
         lines = len(path.read_text(encoding="utf-8", errors="ignore").splitlines())
         if lines > max_lines:
             count += 1
