@@ -70,16 +70,23 @@ def test_post_json_success(monkeypatch) -> None:
     assert result == {"ok": True}
 
 
-def test_patch_json_success(monkeypatch) -> None:
+def test_patch_json_uses_merge_patch_header(monkeypatch) -> None:
     dummy_settings = types.SimpleNamespace(k8s_api_timeout_sec=5.0)
+    observed_headers = {}
+
     monkeypatch.setattr(k8s_client, "settings", dummy_settings)
     monkeypatch.setattr(k8s_client, "_read_service_account", lambda: ("token", "/tmp/ca"))
-    client = DummyClient()
-    monkeypatch.setattr(k8s_client.httpx, "Client", lambda *args, **kwargs: client)
+
+    class HeaderClient(DummyClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            observed_headers.update(kwargs.get("headers") or {})
+
+    monkeypatch.setattr(k8s_client.httpx, "Client", HeaderClient)
 
     result = k8s_client.patch_json("/api/test", {"spec": {"replicas": 0}})
     assert result == {"ok": True}
-    assert client.calls[0][0] == "PATCH"
+    assert observed_headers["Content-Type"] == "application/merge-patch+json"
 
 
 def test_patch_json_rejects_non_dict(monkeypatch) -> None:
@@ -91,7 +98,7 @@ def test_patch_json_rejects_non_dict(monkeypatch) -> None:
     monkeypatch.setattr(k8s_client.httpx, "Client", lambda *args, **kwargs: client)
 
     with pytest.raises(RuntimeError):
-        k8s_client.patch_json("/api/test", {"spec": {"replicas": 0}})
+        k8s_client.patch_json("/api/test", {"payload": "ok"})
 
 
 def test_get_json_rejects_non_dict(monkeypatch) -> None:

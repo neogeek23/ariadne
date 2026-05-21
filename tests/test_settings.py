@@ -48,3 +48,26 @@ def test_from_env_includes_jenkins_weather_settings(monkeypatch) -> None:
     assert cfg.testing_triage_model_url == "http://openclaw-ollama:11434"
     assert cfg.testing_triage_model == "local-model"
     assert cfg.testing_triage_model_timeout_sec == 33.5
+
+
+def test_from_env_includes_game_stream_settings(monkeypatch) -> None:
+    monkeypatch.setenv("GAME_MODE_NODE_NAME", "titan-24")
+    monkeypatch.setenv(
+        "GAME_MODE_DISPLACE_WORKLOADS",
+        '[{"kind":"StatefulSet","namespace":"hermes","name":"hermes-llm","restoreReplicas":2}]',
+    )
+    monkeypatch.setenv("GAME_MODE_HOOK_TOKEN", "hook")
+    monkeypatch.setenv("WOLF_OIDC_CLIENT_ID", "wolf")
+    monkeypatch.setenv("WOLF_OIDC_BASE_URL", "https://wolf.bstein.dev/")
+    monkeypatch.setenv("WOLF_OIDC_VAULT_PATH", "game-stream/wolf-oidc")
+    monkeypatch.setenv("ARIADNE_SCHEDULE_WOLF_OIDC", "*/13 * * * *")
+
+    cfg = Settings.from_env()
+
+    assert cfg.game_mode_node_name == "titan-24"
+    assert cfg.game_mode_displace_workloads[0]["namespace"] == "hermes"
+    assert cfg.game_mode_hook_token == "hook"
+    assert cfg.wolf_oidc_client_id == "wolf"
+    assert cfg.wolf_oidc_base_url == "https://wolf.bstein.dev"
+    assert cfg.wolf_oidc_vault_path == "game-stream/wolf-oidc"
+    assert cfg.wolf_oidc_cron == "*/13 * * * *"

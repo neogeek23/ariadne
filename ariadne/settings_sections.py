@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .settings_env import _env, _env_bool, _env_float, _env_int
@@ -307,6 +308,7 @@ def _schedule_config() -> dict[str, Any]:
             "ARIADNE_SCHEDULE_TESTING_TRIAGE",
             "*/15 * * * *",
         ),
+        "wolf_oidc_cron": _env("ARIADNE_SCHEDULE_WOLF_OIDC", _env("ARIADNE_SCHEDULE_SUNSHINE_OIDC", "17 */6 * * *")),
     }
 
 
@@ -320,6 +322,29 @@ def _cluster_state_config() -> dict[str, Any]:
         "alertmanager_url": _env("ARIADNE_ALERTMANAGER_URL", "").rstrip("/"),
         "cluster_state_cron": _env("ARIADNE_SCHEDULE_CLUSTER_STATE", "*/15 * * * *"),
         "cluster_state_keep": _env_int("ARIADNE_CLUSTER_STATE_KEEP", 168),
+    }
+
+
+def _game_stream_config() -> dict[str, Any]:
+    raw_workloads = _env("GAME_MODE_DISPLACE_WORKLOADS", "[]")
+    try:
+        parsed_workloads = json.loads(raw_workloads)
+    except json.JSONDecodeError:
+        parsed_workloads = []
+    workloads = parsed_workloads if isinstance(parsed_workloads, list) else []
+    return {
+        "game_mode_node_name": _env("GAME_MODE_NODE_NAME", "titan-24"),
+        "game_mode_displace_workloads": [item for item in workloads if isinstance(item, dict)],
+        "game_mode_hook_token": _env("GAME_MODE_HOOK_TOKEN", ""),
+        "wolf_oidc_client_id": _env("WOLF_OIDC_CLIENT_ID", _env("SUNSHINE_OIDC_CLIENT_ID", "wolf")),
+        "wolf_oidc_base_url": _env(
+            "WOLF_OIDC_BASE_URL",
+            _env("SUNSHINE_OIDC_BASE_URL", "https://wolf.bstein.dev"),
+        ).rstrip("/"),
+        "wolf_oidc_vault_path": _env("WOLF_OIDC_VAULT_PATH", _env("SUNSHINE_OIDC_VAULT_PATH", "game-stream/wolf-oidc")),
+        "game_stream_user_group": _env("GAME_STREAM_USER_GROUP", "game-stream-users"),
+        "game_stream_admin_group": _env("GAME_STREAM_ADMIN_GROUP", "admin"),
+        "game_stream_profile_group_prefix": _env("GAME_STREAM_PROFILE_GROUP_PREFIX", "game-stream-profile-"),
     }
 
 

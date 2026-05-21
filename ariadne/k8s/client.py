@@ -24,12 +24,7 @@ def _read_service_account() -> tuple[str, str]:
     return token, str(ca_path)
 
 
-def _k8s_request(
-    method: str,
-    path: str,
-    payload: dict[str, Any] | None = None,
-    extra_headers: dict[str, str] | None = None,
-) -> Any:
+def _k8s_request(method: str, path: str, payload: dict[str, Any] | None = None, extra_headers: dict[str, str] | None = None) -> Any:
     token, ca_path = _read_service_account()
     url = f"{_K8S_BASE_URL}{path}"
     headers = {"Authorization": f"Bearer {token}"}
@@ -62,12 +57,7 @@ def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
 def patch_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Patch a Kubernetes API resource with a JSON merge patch."""
 
-    data = _k8s_request(
-        "PATCH",
-        path,
-        payload,
-        {"Content-Type": "application/merge-patch+json"},
-    )
+    data = _k8s_request("PATCH", path, payload, {"Content-Type": "application/merge-patch+json"})
     if not isinstance(data, dict):
         raise RuntimeError("unexpected kubernetes response")
     return data

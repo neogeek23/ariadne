@@ -118,6 +118,13 @@ K8S_ROLES: list[dict[str, str]] = [
         "write_paths": "",
     },
     {
+        "role": "game-stream",
+        "namespace": "game-stream",
+        "service_accounts": "game-stream-vault",
+        "read_paths": "game-stream/*",
+        "write_paths": "",
+    },
+    {
         "role": "maintenance",
         "namespace": "maintenance",
         "service_accounts": "ariadne,maintenance-vault-sync",

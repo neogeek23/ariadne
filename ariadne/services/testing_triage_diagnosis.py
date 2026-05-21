@@ -167,12 +167,7 @@ def _parse_model_response(raw: str) -> tuple[dict[str, Any], str | None]:
     return (parsed if isinstance(parsed, dict) else {}, None)
 
 
-def _diagnosis_from_model(
-    bundle: dict[str, Any],
-    parsed: dict[str, Any],
-    raw: str,
-    parse_error: str | None,
-) -> dict[str, Any]:
+def _diagnosis_from_model(bundle: dict[str, Any], parsed: dict[str, Any], raw: str, parse_error: str | None) -> dict[str, Any]:
     summary = bundle.get("summary") if isinstance(bundle.get("summary"), dict) else {}
     unknowns = list(bundle.get("unknowns") or []) if isinstance(bundle.get("unknowns"), list) else []
     if parse_error:
@@ -264,13 +259,7 @@ def _text_value(value: Any, default: str) -> str:
     return default
 
 
-def _safe_text_value(
-    value: Any,
-    default: str,
-    unknowns: list[Any],
-    field: str,
-    blocked_jobs: set[str],
-) -> str:
+def _safe_text_value(value: Any, default: str, unknowns: list[Any], field: str, blocked_jobs: set[str]) -> str:
     text = _text_value(value, default)
     if not _english_ascii(text):
         unknowns.append(f"model_{field}_non_english")

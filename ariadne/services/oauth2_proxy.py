@@ -3,10 +3,10 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
-from .keycloak_admin import keycloak_admin
-from .vault import vault
 from ..settings import settings
 from ..utils.logging import get_logger
+from .keycloak_admin import keycloak_admin
+from .vault import vault
 
 
 logger = get_logger(__name__)
@@ -67,22 +67,10 @@ class OAuth2ProxyService:
         cookie_secret = _valid_cookie_secret(existing.get("cookie_secret")) or secrets.token_hex(16)
         vault.write_kv_secret(
             settings.wolf_oidc_vault_path,
-            {
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "cookie_secret": cookie_secret,
-            },
+            {"client_id": client_id, "client_secret": client_secret, "cookie_secret": cookie_secret},
         )
-        logger.info(
-            "wolf oauth2 proxy secret ensured",
-            extra={"event": "wolf_oidc_ensure", "client_id": client_id, "vault_path": settings.wolf_oidc_vault_path},
-        )
-        return {
-            "status": "ok",
-            "client_id": client_id,
-            "base_url": base_url,
-            "vault_path": settings.wolf_oidc_vault_path,
-        }
+        logger.info("wolf oauth2 proxy secret ensured", extra={"event": "wolf_oidc_ensure", "client_id": client_id})
+        return {"status": "ok", "client_id": client_id, "base_url": base_url, "vault_path": settings.wolf_oidc_vault_path}
 
     def ensure_sunshine(self) -> dict[str, Any]:
         return self.ensure_wolf()

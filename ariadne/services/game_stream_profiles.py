@@ -18,10 +18,9 @@ def _group_values(groups: list[str]) -> set[str]:
     values: set[str] = set()
     for group in groups:
         stripped = group.strip()
-        if not stripped:
-            continue
-        values.add(stripped)
-        values.add(stripped.lstrip("/"))
+        if stripped:
+            values.add(stripped)
+            values.add(stripped.lstrip("/"))
     return values
 
 
@@ -42,12 +41,11 @@ class GameStreamProfileService:
             if not group.startswith(prefix):
                 continue
             suffix = group[len(prefix) :]
-            if not suffix:
-                continue
-            profile_group = group
-            profile_id = _slug(suffix, profile_id)
-            allowed = True
-            break
+            if suffix:
+                profile_group = group
+                profile_id = _slug(suffix, profile_id)
+                allowed = True
+                break
 
         return {
             "username": username,

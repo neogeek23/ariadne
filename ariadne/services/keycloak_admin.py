@@ -160,9 +160,8 @@ class KeycloakAdminClient:
 
     def find_client(self, client_id: str) -> dict[str, Any] | None:
         url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/clients"
-        params = {"clientId": client_id, "max": "1"}
         with httpx.Client(timeout=10.0) as client:
-            resp = client.get(url, params=params, headers=self._headers())
+            resp = client.get(url, params={"clientId": client_id, "max": "1"}, headers=self._headers())
             resp.raise_for_status()
             payload = resp.json()
         if not isinstance(payload, list) or not payload:
@@ -195,17 +194,14 @@ class KeycloakAdminClient:
 
     def find_client_scope_id(self, scope_name: str) -> str | None:
         url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/client-scopes"
-        params = {"search": scope_name}
         with httpx.Client(timeout=10.0) as client:
-            resp = client.get(url, params=params, headers=self._headers())
+            resp = client.get(url, params={"search": scope_name}, headers=self._headers())
             resp.raise_for_status()
             payload = resp.json()
         if not isinstance(payload, list):
             return None
         for item in payload:
-            if not isinstance(item, dict):
-                continue
-            if item.get("name") == scope_name and item.get("id"):
+            if isinstance(item, dict) and item.get("name") == scope_name and item.get("id"):
                 return str(item["id"])
         return None
 

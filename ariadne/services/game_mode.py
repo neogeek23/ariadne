@@ -5,11 +5,7 @@ import threading
 from typing import Any
 
 from ..k8s.client import get_json, patch_json
-from ..metrics.metrics import (
-    record_game_mode_transition,
-    set_game_mode_managed_replicas,
-    set_game_mode_state,
-)
+from ..metrics.metrics import record_game_mode_transition, set_game_mode_managed_replicas, set_game_mode_state
 from ..settings import settings
 from ..utils.logging import get_logger
 
@@ -45,14 +41,7 @@ class GameModeService:
                 restore_replicas = int(replicas)
             except (TypeError, ValueError):
                 restore_replicas = 1
-            workloads.append(
-                ManagedWorkload(
-                    kind=kind,
-                    namespace=namespace,
-                    name=name,
-                    restore_replicas=max(0, restore_replicas),
-                )
-            )
+            workloads.append(ManagedWorkload(kind, namespace, name, max(0, restore_replicas)))
         return workloads
 
     @staticmethod
@@ -107,13 +96,7 @@ class GameModeService:
         active = bool(workloads) and all(item["desired_replicas"] == 0 for item in workloads)
         game = self._current_game or "unknown"
         set_game_mode_state(settings.game_mode_node_name, game, active)
-        return {
-            "status": "active" if active else "idle",
-            "active": active,
-            "node": settings.game_mode_node_name,
-            "game": game,
-            "workloads": workloads,
-        }
+        return {"status": "active" if active else "idle", "active": active, "node": settings.game_mode_node_name, "game": game, "workloads": workloads}
 
     def start(self, game: str | None = None, note: str | None = None) -> dict[str, Any]:
         game_name = self._game_name(game)
@@ -124,10 +107,7 @@ class GameModeService:
                 self._current_game = game_name
                 set_game_mode_state(settings.game_mode_node_name, game_name, True)
                 record_game_mode_transition("start", "ok", game_name)
-                logger.info(
-                    "game mode started",
-                    extra={"event": "game_mode_start", "game": game_name, "note": note or ""},
-                )
+                logger.info("game mode started", extra={"event": "game_mode_start", "game": game_name, "note": note or ""})
                 result = self.status()
                 result["action"] = "start"
                 return result
@@ -145,10 +125,7 @@ class GameModeService:
                 self._current_game = ""
                 set_game_mode_state(settings.game_mode_node_name, game_name, False)
                 record_game_mode_transition("stop", "ok", game_name)
-                logger.info(
-                    "game mode stopped",
-                    extra={"event": "game_mode_stop", "game": game_name, "note": note or ""},
-                )
+                logger.info("game mode stopped", extra={"event": "game_mode_stop", "game": game_name, "note": note or ""})
                 result = self.status()
                 result["action"] = "stop"
                 result["game"] = game_name

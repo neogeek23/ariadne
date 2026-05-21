@@ -154,8 +154,38 @@ def test_diagnose_testing_triage_handles_disabled_and_bad_json(monkeypatch) -> N
     assert "model_json_parse_failed" in diagnosis["unknowns"][0]
 
 
+def test_diagnose_testing_triage_handles_empty_model_response(monkeypatch) -> None:
+    class EmptyResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):  # type: ignore[no-untyped-def]
+            return {"response": ""}
+
+    class EmptyClient:
+        def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:  # type: ignore[no-untyped-def]
+            return None
+
+        def post(self, url, json=None):  # type: ignore[no-untyped-def]
+            return EmptyResponse()
+
+    monkeypatch.setattr(testing_triage_diagnosis, "settings", SettingsStub(testing_triage_model_url="http://ollama"))
+    monkeypatch.setattr(testing_triage_diagnosis.httpx, "Client", EmptyClient)
+    diagnosis = testing_triage_diagnosis.diagnose_testing_triage({"summary": {"status": "ok", "problem_count": 0}})
+
+    assert diagnosis["status"] == "ok"
+    assert "empty_model_response" in diagnosis["unknowns"]
+
+
 def test_latest_testing_triage_diagnosis_decodes_stored_json() -> None:
     storage = DummyStorage()
+    assert testing_triage_diagnosis.latest_testing_triage_diagnosis(storage) is None  # type: ignore[arg-type]
     payload = {"kind": "testing_triage_diagnosis", "status": "ok"}
     storage.events.append((testing_triage_diagnosis.TRIAGE_DIAGNOSIS_EVENT_TYPE, json.dumps(payload)))
 
@@ -165,6 +195,9 @@ def test_latest_testing_triage_diagnosis_decodes_stored_json() -> None:
     assert testing_triage_diagnosis.latest_testing_triage_diagnosis(storage) is None  # type: ignore[arg-type]
 
     storage.events.append((testing_triage_diagnosis.TRIAGE_DIAGNOSIS_EVENT_TYPE, json.dumps(["not", "a", "dict"])))
+    assert testing_triage_diagnosis.latest_testing_triage_diagnosis(storage) is None  # type: ignore[arg-type]
+
+    storage.events.append((testing_triage_diagnosis.TRIAGE_DIAGNOSIS_EVENT_TYPE, 7))
     assert testing_triage_diagnosis.latest_testing_triage_diagnosis(storage) is None  # type: ignore[arg-type]
 
 
@@ -301,6 +334,33 @@ def test_diagnosis_from_model_rejects_non_english_and_out_of_scope_jobs(monkeypa
     assert "model_headline_non_english" in diagnosis["unknowns"]
     assert "model_root_cause_out_of_scope" in diagnosis["unknowns"]
     assert "model_evidence_refs_out_of_scope" in diagnosis["unknowns"]
+
+
+def test_diagnosis_helpers_cover_boolean_and_defaults() -> None:
+    assert testing_triage_diagnosis._bool_value("yes", False) is True  # noqa: SLF001
+    assert testing_triage_diagnosis._bool_value("no", True) is False  # noqa: SLF001
+    assert testing_triage_diagnosis._bool_value("maybe", True) is True  # noqa: SLF001
+    assert testing_triage_diagnosis._allowed_suite_jobs({"failed_suites": ["", "bstein_home", "data_prepper"]}) == {  # noqa: SLF001
+        "bstein_home",
+        "bstein-home",
+        "bstein-dev-home",
+        "data_prepper",
+        "data-prepper",
+    }
+    assert testing_triage_diagnosis._default_next_actions({"problem_count": 0}) == [  # noqa: SLF001
+        "No action required unless a fresh bundle changes the status."
+    ]
+    assert testing_triage_diagnosis._default_next_actions({"problem_count": 1}) == [  # noqa: SLF001
+        "Review the evidence bundle sections with non-empty problem lists.",
+        "Check the named Jenkins build logs and Flux Kustomizations before changing manifests.",
+    ]
+
+
+def test_safe_evidence_refs_rejects_non_ascii_refs() -> None:
+    unknowns = []
+    refs = testing_triage_diagnosis._safe_evidence_refs(["référence"], {}, unknowns)  # noqa: SLF001
+    assert refs == []
+    assert unknowns == ["model_evidence_refs_non_english"]
 
 
 def test_default_evidence_refs_include_failed_suites() -> None:
