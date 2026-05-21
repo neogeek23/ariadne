@@ -1,6 +1,16 @@
 from tests.unit.app.app_route_helpers import *
 
 
+def test_game_stream_dashboard(monkeypatch) -> None:
+    ctx = AuthContext(username="bstein", email="", groups=["admin"], claims={})
+    client = _client(monkeypatch, ctx)
+
+    resp = client.get("/", headers={"Authorization": "Bearer token"})
+    assert resp.status_code == 200
+    assert "Wolf Game Stream" in resp.text
+    assert "/api/admin/game-mode/${kind}" in resp.text
+
+
 def test_game_stream_profile_me(monkeypatch) -> None:
     ctx = AuthContext(username="brad", email="", groups=["game-stream-users"], claims={})
     client = _client(monkeypatch, ctx)
