@@ -21,10 +21,10 @@ class AuthContext:
 class KeycloakOIDC:
     """Validate Keycloak-issued OIDC tokens and return trusted claims."""
 
-    def __init__(self, jwks_url: str, issuer: str, client_id: str) -> None:
+    def __init__(self, jwks_url: str, issuer: str, client_id: str, extra_client_ids: list[str] | None = None) -> None:
         self._jwks_url = jwks_url
         self._issuer = issuer
-        self._client_id = client_id
+        self._client_ids = [client_id, *(extra_client_ids or [])]
         self._jwks: dict[str, Any] | None = None
         self._jwks_fetched_at: float = 0.0
         self._jwks_ttl_sec = 300.0
@@ -77,7 +77,7 @@ class KeycloakOIDC:
             aud_list = [aud]
         elif isinstance(aud, list):
             aud_list = [item for item in aud if isinstance(item, str)]
-        if azp != self._client_id and self._client_id not in aud_list:
+        if not any(client_id and (azp == client_id or client_id in aud_list) for client_id in self._client_ids):
             raise ValueError("token not issued for expected client")
 
     def verify(self, token: str) -> dict[str, Any]:
@@ -108,7 +108,12 @@ class Authenticator:
     """Translate bearer tokens into Ariadne authorization context."""
 
     def __init__(self) -> None:
-        self._oidc = KeycloakOIDC(settings.keycloak_jwks_url, settings.keycloak_issuer, settings.keycloak_client_id)
+        self._oidc = KeycloakOIDC(
+            settings.keycloak_jwks_url,
+            settings.keycloak_issuer,
+            settings.keycloak_client_id,
+            settings.keycloak_extra_client_ids,
+        )
 
     @staticmethod
     def _normalize_groups(groups: Any) -> list[str]:

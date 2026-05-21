@@ -16,6 +16,9 @@ def _keycloak_config() -> dict[str, Any]:
         "keycloak_url": keycloak_url,
         "keycloak_realm": keycloak_realm,
         "keycloak_client_id": keycloak_client_id,
+        "keycloak_extra_client_ids": [
+            item.strip() for item in _env("KEYCLOAK_EXTRA_CLIENT_IDS", "").split(",") if item.strip()
+        ],
         "keycloak_issuer": keycloak_issuer,
         "keycloak_jwks_url": keycloak_jwks_url,
         "keycloak_admin_url": _env("KEYCLOAK_ADMIN_URL", keycloak_url).rstrip("/"),

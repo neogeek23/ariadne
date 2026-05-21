@@ -47,6 +47,22 @@ def test_keycloak_verify_rejects_wrong_audience(monkeypatch) -> None:
         kc.verify(token)
 
 
+def test_keycloak_verify_accepts_extra_client_audience(monkeypatch) -> None:
+    token = _make_token()
+    kc = KeycloakOIDC("https://jwks", "https://issuer", "portal", ["wolf"])
+
+    monkeypatch.setattr(kc, "_get_jwks", lambda force=False: {"keys": [{"kid": "test"}]})
+    monkeypatch.setattr(kc, "_key_from_jwk", lambda key: "dummy")
+    monkeypatch.setattr(
+        jwt,
+        "decode",
+        lambda *args, **kwargs: {"azp": "wolf", "preferred_username": "robotuser", "groups": ["admin"]},
+    )
+
+    claims = kc.verify(token)
+    assert claims["preferred_username"] == "robotuser"
+
+
 def test_keycloak_verify_missing_token() -> None:
     kc = KeycloakOIDC("https://jwks", "https://issuer", "portal")
     with pytest.raises(ValueError):

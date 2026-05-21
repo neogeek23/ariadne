@@ -47,6 +47,7 @@ class Settings:
     keycloak_url: str
     keycloak_realm: str
     keycloak_client_id: str
+    keycloak_extra_client_ids: list[str]
     keycloak_issuer: str
     keycloak_jwks_url: str
 
