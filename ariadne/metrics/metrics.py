@@ -69,6 +69,26 @@ CLUSTER_STATE_KUSTOMIZATIONS_NOT_READY = Gauge(
     "ariadne_cluster_kustomizations_not_ready",
     "Flux kustomizations not Ready",
 )
+GAME_MODE_ACTIVE = Gauge(
+    "ariadne_game_mode_active",
+    "Ariadne game mode state (1=active,0=idle)",
+    ["node", "game"],
+)
+GAME_MODE_TRANSITIONS_TOTAL = Counter(
+    "ariadne_game_mode_transitions_total",
+    "Ariadne game mode transitions by action and status",
+    ["action", "status", "game"],
+)
+GAME_MODE_MANAGED_REPLICAS = Gauge(
+    "ariadne_game_mode_managed_replicas",
+    "Replicas for workloads managed by Ariadne game mode",
+    ["namespace", "deployment"],
+)
+GAME_MODE_LAST_TRANSITION_TS = Gauge(
+    "ariadne_game_mode_last_transition_timestamp_seconds",
+    "Last Ariadne game mode transition timestamp",
+    ["action", "status", "game"],
+)
 
 
 def record_task_run(task: str, status: str, duration_sec: float | None) -> None:
@@ -79,7 +99,13 @@ def record_task_run(task: str, status: str, duration_sec: float | None) -> None:
         TASK_DURATION_SECONDS.labels(task=task, status=status).observe(duration_sec)
 
 
-def record_schedule_state(task: str, last_run_ts: float | None, last_success_ts: float | None, next_run_ts: float | None, ok: bool | None) -> None:
+def record_schedule_state(
+    task: str,
+    last_run_ts: float | None,
+    last_success_ts: float | None,
+    next_run_ts: float | None,
+    ok: bool | None,
+) -> None:
     """Publish the latest scheduler timestamps and status for a task."""
 
     if last_run_ts:
@@ -101,7 +127,13 @@ def set_access_request_counts(counts: dict[str, int]) -> None:
         ACCESS_REQUESTS.labels(status=status).set(count)
 
 
-def set_cluster_state_metrics(collected_at: datetime, nodes_total: int | None, nodes_ready: int | None, pods_running: float | None, kustomizations_not_ready: int | None) -> None:
+def set_cluster_state_metrics(
+    collected_at: datetime,
+    nodes_total: int | None,
+    nodes_ready: int | None,
+    pods_running: float | None,
+    kustomizations_not_ready: int | None,
+) -> None:
     """Set cluster-state gauges from the most recent collector snapshot."""
 
     CLUSTER_STATE_LAST_TS.set(collected_at.timestamp())
@@ -113,3 +145,24 @@ def set_cluster_state_metrics(collected_at: datetime, nodes_total: int | None, n
         CLUSTER_STATE_PODS_RUNNING.set(pods_running)
     if kustomizations_not_ready is not None:
         CLUSTER_STATE_KUSTOMIZATIONS_NOT_READY.set(kustomizations_not_ready)
+
+
+def set_game_mode_state(node: str, game: str, active: bool) -> None:
+    """Publish the current game-mode state."""
+
+    GAME_MODE_ACTIVE.labels(node=node or "unknown", game=game or "unknown").set(1 if active else 0)
+
+
+def record_game_mode_transition(action: str, status: str, game: str) -> None:
+    """Increment game-mode transition metrics."""
+
+    labels = {"action": action or "unknown", "status": status or "unknown", "game": game or "unknown"}
+    GAME_MODE_TRANSITIONS_TOTAL.labels(**labels).inc()
+    GAME_MODE_LAST_TRANSITION_TS.labels(**labels).set(datetime.now().timestamp())
+
+
+def set_game_mode_managed_replicas(namespace: str, deployment: str, replicas: int | None) -> None:
+    """Publish desired replicas for a workload that game mode can move."""
+
+    if replicas is not None:
+        GAME_MODE_MANAGED_REPLICAS.labels(namespace=namespace, deployment=deployment).set(replicas)

@@ -158,6 +158,66 @@ class KeycloakAdminClient:
                 return location.rstrip("/").split("/")[-1]
         raise RuntimeError("failed to determine created user id")
 
+    def find_client(self, client_id: str) -> dict[str, Any] | None:
+        url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/clients"
+        params = {"clientId": client_id, "max": "1"}
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(url, params=params, headers=self._headers())
+            resp.raise_for_status()
+            payload = resp.json()
+        if not isinstance(payload, list) or not payload:
+            return None
+        item = payload[0]
+        return item if isinstance(item, dict) else None
+
+    def create_client(self, payload: dict[str, Any]) -> None:
+        url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/clients"
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(url, headers={**self._headers(), "Content-Type": "application/json"}, json=payload)
+            resp.raise_for_status()
+
+    def update_client(self, client_uuid: str, payload: dict[str, Any]) -> None:
+        url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/clients/{client_uuid}"
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.put(url, headers={**self._headers(), "Content-Type": "application/json"}, json=payload)
+            resp.raise_for_status()
+
+    def get_client_secret(self, client_uuid: str) -> str:
+        url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/clients/{client_uuid}/client-secret"
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(url, headers=self._headers())
+            resp.raise_for_status()
+            payload = resp.json()
+        secret = payload.get("value") if isinstance(payload, dict) else None
+        if not isinstance(secret, str) or not secret:
+            raise RuntimeError("client secret missing")
+        return secret
+
+    def find_client_scope_id(self, scope_name: str) -> str | None:
+        url = f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}/client-scopes"
+        params = {"search": scope_name}
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(url, params=params, headers=self._headers())
+            resp.raise_for_status()
+            payload = resp.json()
+        if not isinstance(payload, list):
+            return None
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            if item.get("name") == scope_name and item.get("id"):
+                return str(item["id"])
+        return None
+
+    def attach_optional_client_scope(self, client_uuid: str, scope_id: str) -> None:
+        url = (
+            f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}"
+            f"/clients/{client_uuid}/optional-client-scopes/{scope_id}"
+        )
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.put(url, headers=self._headers())
+            resp.raise_for_status()
+
     def reset_password(self, user_id: str, password: str, temporary: bool = False) -> None:
         url = (
             f"{settings.keycloak_admin_url}/admin/realms/{settings.keycloak_realm}"

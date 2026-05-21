@@ -186,3 +186,52 @@ def test_vault_ensure_token_login(monkeypatch) -> None:
 
     svc = VaultService()
     assert svc._ensure_token() == "tok"
+
+
+def test_vault_read_write_kv(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        vault_addr="http://vault",
+        vault_token="token",
+        vault_k8s_role="vault",
+        vault_k8s_token_reviewer_jwt="jwt",
+        vault_k8s_token_reviewer_jwt_file="",
+        k8s_api_timeout_sec=5.0,
+    )
+    monkeypatch.setattr(vault_module, "settings", dummy_settings)
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_request(self, method: str, path: str, json=None):
+        calls.append((method, path, json))
+        if method == "GET":
+            return DummyResponse({"data": {"data": {"client_id": "sunshine"}}})
+        return DummyResponse({})
+
+    monkeypatch.setattr(vault_module.VaultClient, "request", fake_request)
+
+    svc = VaultService()
+    assert svc.read_kv_secret("game-stream/sunshine-oidc") == {"client_id": "sunshine"}
+    svc.write_kv_secret("game-stream/sunshine-oidc", {"client_id": "sunshine"})
+    assert calls[-1] == (
+        "POST",
+        "/v1/kv/data/atlas/game-stream/sunshine-oidc",
+        {"data": {"client_id": "sunshine"}},
+    )
+
+
+def test_vault_read_kv_missing(monkeypatch) -> None:
+    dummy_settings = types.SimpleNamespace(
+        vault_addr="http://vault",
+        vault_token="token",
+        vault_k8s_role="vault",
+        vault_k8s_token_reviewer_jwt="jwt",
+        vault_k8s_token_reviewer_jwt_file="",
+        k8s_api_timeout_sec=5.0,
+    )
+    monkeypatch.setattr(vault_module, "settings", dummy_settings)
+    monkeypatch.setattr(
+        vault_module.VaultClient,
+        "request",
+        lambda *args, **kwargs: DummyResponse({}, status_code=404),
+    )
+
+    assert VaultService().read_kv_secret("missing") is None

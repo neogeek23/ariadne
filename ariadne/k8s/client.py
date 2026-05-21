@@ -24,10 +24,17 @@ def _read_service_account() -> tuple[str, str]:
     return token, str(ca_path)
 
 
-def _k8s_request(method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+def _k8s_request(
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Any:
     token, ca_path = _read_service_account()
     url = f"{_K8S_BASE_URL}{path}"
     headers = {"Authorization": f"Bearer {token}"}
+    if extra_headers:
+        headers.update(extra_headers)
     with httpx.Client(verify=ca_path, timeout=settings.k8s_api_timeout_sec, headers=headers) as client:
         resp = client.request(method, url, json=payload)
         resp.raise_for_status()
@@ -47,6 +54,20 @@ def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Post a JSON payload to the Kubernetes API and return the response."""
 
     data = _k8s_request("POST", path, payload)
+    if not isinstance(data, dict):
+        raise RuntimeError("unexpected kubernetes response")
+    return data
+
+
+def patch_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Patch a Kubernetes API resource with a JSON merge patch."""
+
+    data = _k8s_request(
+        "PATCH",
+        path,
+        payload,
+        {"Content-Type": "application/merge-patch+json"},
+    )
     if not isinstance(data, dict):
         raise RuntimeError("unexpected kubernetes response")
     return data
