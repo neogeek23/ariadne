@@ -50,6 +50,8 @@ def _is_game_stream_admin(module: Any, ctx: AuthContext) -> bool:
 
 def _require_game_stream_access(module: Any, ctx: AuthContext) -> dict[str, Any]:
     profile = module.game_stream_profiles.profile_for(ctx.username or "", ctx.groups)
+    if not profile.get("allowed") and _is_game_stream_admin(module, ctx):
+        profile = {**profile, "allowed": True}
     if not profile.get("allowed"):
         raise HTTPException(status_code=403, detail="forbidden")
     return profile
